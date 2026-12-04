@@ -31,5 +31,23 @@ arrives: the event marks state changes, while height and peers move between them
 ## Intents
 
 The app **provides** `zcash.node.configure` (handoff). A request may carry
-`{"network": "mainnet"}`; if the node is stopped the view switches to that network. The
-Zcash wallet's "Manage local node…" sends it.
+`{"network": "mainnet"}`; if the node is stopped the view switches to that network. A
+network it doesn't know is a `bad_request`. The Zcash wallet's "Manage local node…" sends it.
+
+Through `intents_module` the backend answers it (`ZebradBackend::deliver`). Until 0.5 the view
+also answers it on Basecamp's QML path, which apps' views ask on: `zcash_wallet_ui` does.
+`tests/intents.mjs` asks from another app's backend, `tests/fixtures/node_configure_requester`,
+which `nix run .#ui-tests` installs beside this app. `nix flake check` (`intent-provider`)
+checks that the backend module takes deliveries and that its `metadata.json` provides the intent.
+
+## Backend
+
+The backend runs as the core module `zebrad_ui_backend` (`"backend": "module"`), not in ui-host.
+It keeps no files of its own: the node's settings and chain stay with `zebrad_module`.
+
+## UI tests
+
+`nix run .#ui-tests` runs `tests/*.mjs` in Basecamp: the backend loads as a core module
+(`backend-module.mjs`), `zcash.node.configure` goes through `intents_module` (`intents.mjs`),
+and at a phone's width nothing on the page passes the view's edge, the warning before a port
+opens is a sheet, and the network picker is one in a phone-wide window (`narrow-width.mjs`).

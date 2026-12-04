@@ -5,7 +5,8 @@ name: CI
 # mistyped Theme token takes the view down at runtime and says so only through qWarning.
 #
 # The design system is not a flake input (the host links it), but its source decides whether
-# `import Logos.Controls` resolves, so it is checked out at the revision the builder pins.
+# `import Logos.Controls` resolves, so it is checked out at the revision the oldest Basecamp
+# the app supports ships: 0.4.0, design system b632215.
 
 on:
   pull_request:
@@ -79,26 +80,22 @@ jobs:
         with:
           path: logos-zebrad-ui
 
-      - name: Find the design-system and logos-nix revisions the builder pins
-        id: ds
+      - name: Find the logos-nix revision the builder pins
         working-directory: logos-zebrad-ui
         shell: bash
         run: |
           set -euo pipefail
-          rev=$(jq -r '.nodes as $n | ($n[.root].inputs["logos-module-builder"]) as $b
-                       | $n[$n[$b].inputs["logos-design-system"]].locked.rev' flake.lock)
-          [[ "$rev" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::no design-system pin in flake.lock ($rev)"; exit 1; }
-          echo "rev=$rev" >> "$GITHUB_OUTPUT"
           # Qt comes from the logos-nix the builder pins, as in the build; never the runner's nixpkgs.
           nix=$(jq -r '.nodes as $n | ($n[.root].inputs["logos-module-builder"]) as $b
                        | $n[$n[$b].inputs["logos-nix"]].locked.rev' flake.lock)
           [[ "$nix" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::no logos-nix pin in flake.lock ($nix)"; exit 1; }
           echo "QT=github:logos-co/logos-nix/$nix" >> "$GITHUB_ENV"
 
+      # Basecamp 0.4.0's design system: a control or property added after it fails here.
       - uses: actions/checkout@v4
         with:
           repository: logos-co/logos-design-system
-          ref: ${{ steps.ds.outputs.rev }}
+          ref: b632215a4d0574bbe98ce901d423709daf1de404
           path: logos-design-system
 
       - name: Install Nix and set up the shared cache
