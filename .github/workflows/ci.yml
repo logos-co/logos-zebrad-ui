@@ -1,8 +1,9 @@
 name: CI
 
-# What this repo can assert without a host or a node: the build, the secret-PROP rule, and the
-# view linted and constructed for real. `nix build` proves nothing about QML: a bad import or a
-# mistyped Theme token takes the view down at runtime and says so only through qWarning.
+# What this repo can assert without a host or a node: the build, the secret-PROP rule, no intents
+# in the view, and the view linted and constructed for real. `nix build` proves nothing about QML:
+# a bad import or a mistyped Theme token takes the view down at runtime and says so only through
+# qWarning.
 #
 # The design system is not a flake input (the host links it), but its source decides whether
 # `import Logos.Controls` resolves, so it is checked out at the revision the oldest Basecamp
@@ -79,6 +80,25 @@ jobs:
       - uses: actions/checkout@v4
         with:
           path: logos-zebrad-ui
+
+      - name: Gate 0 — the view neither asks nor answers an intent
+        working-directory: logos-zebrad-ui
+        # Intents go through the backend and intents_module (ZebradBackend::deliver), never
+        # Basecamp's QML path.
+        shell: bash
+        run: |
+          set -euo pipefail
+          pat='logos\.(request|respond)[[:space:]]*\(|onIntentRequested'
+          # Positive control first: a grep over a moved view passes by finding nothing.
+          printf 'logos.request("x", {})\nlogos.respond(id, true, ({}), "")\nfunction onIntentRequested(id) {}\n' > /tmp/bad.qml
+          [ "$(grep -cE "$pat" /tmp/bad.qml)" = 3 ] \
+            || { echo "::error::the tripwire no longer detects a QML intent"; exit 1; }
+          test -f src/qml/Main.qml
+          if grep -rnE --include='*.qml' --include='*.js' "$pat" src; then
+            echo "::error::the view asks or answers an intent above: do it in the backend, through intents_module."
+            exit 1
+          fi
+          echo "NO_QML_INTENTS"
 
       - name: Find the logos-nix revision the builder pins
         working-directory: logos-zebrad-ui
