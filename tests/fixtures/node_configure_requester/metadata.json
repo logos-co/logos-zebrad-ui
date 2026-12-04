@@ -1,0 +1,30 @@
+{
+  "name": "node_configure_requester",
+  "display_name": "Node Configure Requester",
+  "version": "1.0.0",
+  "type": "ui_qml",
+  "interface": "universal",
+  "category": "testing",
+  "description": "Test fixture for zebrad_ui: an app whose backend asks for zcash.node.configure through intents_module (not a real app)",
+  "main": "node_configure_requester_plugin",
+  "backend": "module",
+  "icon": "src/icons/icon.png",
+  "view": "qml/Main.qml",
+  "dependencies": [],
+  "interface_dependencies": [
+    { "name": "intents", "file": "contracts/intents.lidl", "input": "logos-intents-module" }
+  ],
+  "uses": [
+    { "intent": "zcash.node.configure", "cardinality": "single" }
+  ],
+  "codegen": {
+    "rep": "src/NodeConfigureRequester.rep",
+    "backend_class": "NodeConfigureRequesterBackend",
+    "backend_header": "NodeConfigureRequesterBackend.h"
+  },
+  "nix": {
+    "packages": { "build": [], "runtime": [] },
+    "external_libraries": [],
+    "cmake": { "find_packages": [], "extra_sources": [] }
+  }
+}

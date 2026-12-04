@@ -150,6 +150,8 @@ Item {
         exposeDialog.close()
     }
 
+    // The views' QML path, which zcash_wallet_ui still asks on, until 0.5.
+    // Through intents_module, ZebradBackend::deliver answers instead.
     Connections {
         target: (typeof logos !== "undefined") ? logos : null
         ignoreUnknownSignals: true
