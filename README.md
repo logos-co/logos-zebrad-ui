@@ -33,3 +33,8 @@ arrives: the event marks state changes, while height and peers move between them
 The app **provides** `zcash.node.configure` (handoff). A request may carry
 `{"network": "mainnet"}`; if the node is stopped the view switches to that network. The
 Zcash wallet's "Manage local node…" sends it.
+
+## Backend
+
+The backend runs as the core module `zebrad_ui_backend` (`"backend": "module"`), not in ui-host.
+It keeps no files of its own: the node's settings and chain stay with `zebrad_module`.

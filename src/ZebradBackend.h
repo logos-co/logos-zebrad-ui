@@ -1,6 +1,6 @@
 #pragma once
 
-#include "logos_ui_plugin_context.h"
+#include "logos_module_context.h"
 #include "rep_ZebradBackend_source.h"
 
 #include <QTimer>
@@ -8,7 +8,7 @@
 
 // Every zebrad_module call is made here; the QML renders. The event carries state changes
 // at once; the poll carries height and peers, which move without one.
-class ZebradBackend : public ZebradBackendSimpleSource, public LogosUiPluginContext {
+class ZebradBackend : public ZebradBackendSimpleSource, public LogosModuleContext {
     Q_OBJECT
 public:
     explicit ZebradBackend(QObject* parent = nullptr);

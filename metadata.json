@@ -8,6 +8,7 @@
   "description": "Run and manage a local Zcash node (Zebra): sync progress, peers, settings, the ports it opens to other programs, and the node log.",
   "author": "Logos Core Team",
   "main": "zebrad_ui_plugin",
+  "backend": "module",
   "icon": "src/icons/zebrad.png",
   "view": "qml/Main.qml",
   "dependencies": [
