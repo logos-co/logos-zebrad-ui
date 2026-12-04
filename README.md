@@ -44,3 +44,10 @@ checks that the backend module takes deliveries and that its `metadata.json` pro
 
 The backend runs as the core module `zebrad_ui_backend` (`"backend": "module"`), not in ui-host.
 It keeps no files of its own: the node's settings and chain stay with `zebrad_module`.
+
+## UI tests
+
+`nix run .#ui-tests` runs `tests/*.mjs` in Basecamp: the backend loads as a core module
+(`backend-module.mjs`), `zcash.node.configure` goes through `intents_module` (`intents.mjs`),
+and at a phone's width nothing on the page passes the view's edge, the warning before a port
+opens is a sheet, and the network picker is one in a phone-wide window (`narrow-width.mjs`).

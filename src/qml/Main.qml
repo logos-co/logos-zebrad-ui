@@ -3,6 +3,7 @@ import QtQuick.Layouts
 
 import Logos.Theme
 import Logos.Controls
+import Logos.Layouts
 
 Item {
     id: root
@@ -164,30 +165,60 @@ Item {
         }
     }
 
+    // The stats' labels share the widest one's width, so their values line up.
+    readonly property real statLabelWidth: Math.ceil(finalizedLabel.implicitWidth)
+
     Rectangle { anchors.fill: parent; color: Theme.palette.background }
 
     LogosScrollView {
         anchors.fill: parent
-        anchors.margins: 20
+        anchors.margins: Theme.pageMargin(root.width)
 
         ColumnLayout {
-            width: root.width - 40
-            spacing: 16
+            width: root.width - 2 * Theme.pageMargin(root.width)
+            spacing: Theme.spacing.large
 
-            RowLayout {
+            // The network goes under the title where the line is short of room.
+            LogosItemLayout {
+                id: header
+                objectName: "zebradHeader"
                 Layout.fillWidth: true
-                spacing: 12
-                LogosText { text: "Zcash Zebra Node"; font.pixelSize: 22; font.weight: Theme.typography.weightBold }
-                LogosBadge { objectName: "stateBadge"; text: root.nodeState || "checking"; color: root.stateColour(root.nodeState) }
-                Item { Layout.fillWidth: true }
-                LogosText { text: "Network"; color: Theme.palette.textTertiary }
-                LogosComboBox {
-                    objectName: "networkCombo"
-                    model: root.networks
-                    enabled: root.ready && root.stopped && !backend.busy
-                    currentIndex: Math.max(0, root.networks.indexOf(root.ready ? backend.network : "testnet"))
-                    onActivated: function(index) { backend.selectNetwork(root.networks[index]) }
+                minimumContentWidth: titleRow.implicitWidth
+
+                RowLayout {
+                    id: titleRow
+                    // The badge's margin, not spacing: spacing would also go before the filler.
+                    spacing: 0
+                    LogosText {
+                        objectName: "titleText"
+                        Layout.fillWidth: true
+                        Layout.maximumWidth: Math.ceil(implicitWidth)
+                        wrapMode: Text.Wrap
+                        text: "Zcash Zebra Node"
+                        font.pixelSize: Theme.typography.panelTitleText
+                        font.weight: Theme.typography.weightBold
+                    }
+                    LogosBadge {
+                        objectName: "stateBadge"
+                        Layout.leftMargin: Theme.spacing.medium
+                        text: root.nodeState || "checking"
+                        color: root.stateColour(root.nodeState)
+                    }
+                    // Lets the row take the line, or the layout spreads the spare room
+                    // and the network lands mid-line instead of at the end.
+                    Item { Layout.fillWidth: true }
                 }
+
+                meta: [
+                    LogosText { text: "Network"; color: Theme.palette.textTertiary },
+                    LogosComboBox {
+                        objectName: "networkCombo"
+                        model: root.networks
+                        enabled: root.ready && root.stopped && !backend.busy
+                        currentIndex: Math.max(0, root.networks.indexOf(root.ready ? backend.network : "testnet"))
+                        onActivated: function(index) { backend.selectNetwork(root.networks[index]) }
+                    }
+                ]
             }
 
             LogosFrame {
@@ -198,13 +229,14 @@ Item {
                 padding: Theme.spacing.large
 
                 contentItem: ColumnLayout {
-                    spacing: 10
+                    spacing: Theme.spacing.medium
 
-                    RowLayout {
+                    LogosItemLayout {
                         Layout.fillWidth: true
                         LogosText {
                             objectName: "heightText"
                             textFormat: Text.PlainText
+                            wrapMode: Text.Wrap
                             font.weight: Theme.typography.weightBold
                             text: root.running ? "Height " + root.fmtNum(root.height_)
                                                  + (root.estimated > 0 && !root.regtest ? " / " + root.fmtNum(root.estimated) : "")
@@ -212,21 +244,25 @@ Item {
                                   : root.nodeState === "stopping" ? "Stopping…"
                                   : root.nodeState === "" ? "Checking…" : "Not running"
                         }
-                        Item { Layout.fillWidth: true }
-                        LogosText {
-                            objectName: "syncText"
-                            textFormat: Text.PlainText
-                            color: root.sync === "waiting" || root.sync === "nopeers" ? Theme.palette.warning : Theme.palette.textTertiary
-                            text: root.syncLabel(root.sync)
-                                  + (root.running && !root.synced && root.estimateKnown && root.estimated - root.height_ > root.tipSlack
-                                     ? " · " + root.fmtNum(root.estimated - root.height_) + " blocks behind" : "")
-                        }
-                        LogosText {
-                            objectName: "syncPercent"
-                            visible: root.running && root.estimateKnown && !root.synced
-                            textFormat: Text.PlainText
-                            text: (Math.floor(root.percent * 10) / 10) + "%"
-                        }
+                        meta: [
+                            LogosText {
+                                objectName: "syncText"
+                                Layout.fillWidth: true
+                                visible: text !== ""
+                                wrapMode: Text.Wrap
+                                textFormat: Text.PlainText
+                                color: root.sync === "waiting" || root.sync === "nopeers" ? Theme.palette.warning : Theme.palette.textTertiary
+                                text: root.syncLabel(root.sync)
+                                      + (root.running && !root.synced && root.estimateKnown && root.estimated - root.height_ > root.tipSlack
+                                         ? " · " + root.fmtNum(root.estimated - root.height_) + " blocks behind" : "")
+                            },
+                            LogosText {
+                                objectName: "syncPercent"
+                                visible: root.running && root.estimateKnown && !root.synced
+                                textFormat: Text.PlainText
+                                text: (Math.floor(root.percent * 10) / 10) + "%"
+                            }
+                        ]
                     }
 
                     LogosProgressBar {
@@ -253,24 +289,41 @@ Item {
                                 + (root.num(root.st.uptimeSecs) < 600 ? "; after a start this has taken up to five minutes." : ".")
                     }
 
-                    GridLayout {
+                    // Two label-value pairs a row, or one where that is all that fits.
+                    LogosCardGrid {
                         Layout.fillWidth: true
-                        columns: 4
-                        columnSpacing: 20
-                        rowSpacing: 4
-                        LogosText { text: "Peers"; color: Theme.palette.textTertiary }
-                        LogosText { objectName: "peersText"; textFormat: Text.PlainText; text: root.running ? root.fmtNum(root.peers) : "—" }
-                        LogosText { text: "Uptime"; color: Theme.palette.textTertiary }
-                        LogosText { textFormat: Text.PlainText; text: root.running ? root.fmtUptime(root.st.uptimeSecs) : "—" }
-                        LogosText { text: "Finalized"; color: Theme.palette.textTertiary }
-                        LogosText { objectName: "finalizedText"; textFormat: Text.PlainText; text: root.running ? root.fmtNum(root.finalized) : "—" }
-                        LogosText { text: "Version"; color: Theme.palette.textTertiary }
-                        LogosText { Layout.fillWidth: true; elide: Text.ElideRight; textFormat: Text.PlainText; text: root.st.version || "—" }
+                        // As wide as the card: past its own maximum it would centre itself.
+                        maximumWidth: width
+                        maximumColumns: 2
+                        balanced: false
+                        spacing: Theme.spacing.small
+
+                        RowLayout {
+                            spacing: Theme.spacing.medium
+                            LogosText { Layout.preferredWidth: root.statLabelWidth; text: "Peers"; color: Theme.palette.textTertiary }
+                            LogosText { objectName: "peersText"; Layout.fillWidth: true; wrapMode: Text.Wrap; textFormat: Text.PlainText; text: root.running ? root.fmtNum(root.peers) : "—" }
+                        }
+                        RowLayout {
+                            spacing: Theme.spacing.medium
+                            LogosText { Layout.preferredWidth: root.statLabelWidth; text: "Uptime"; color: Theme.palette.textTertiary }
+                            LogosText { Layout.fillWidth: true; wrapMode: Text.Wrap; textFormat: Text.PlainText; text: root.running ? root.fmtUptime(root.st.uptimeSecs) : "—" }
+                        }
+                        RowLayout {
+                            spacing: Theme.spacing.medium
+                            LogosText { id: finalizedLabel; Layout.preferredWidth: root.statLabelWidth; text: "Finalized"; color: Theme.palette.textTertiary }
+                            LogosText { objectName: "finalizedText"; Layout.fillWidth: true; wrapMode: Text.Wrap; textFormat: Text.PlainText; text: root.running ? root.fmtNum(root.finalized) : "—" }
+                        }
+                        RowLayout {
+                            spacing: Theme.spacing.medium
+                            LogosText { Layout.preferredWidth: root.statLabelWidth; text: "Version"; color: Theme.palette.textTertiary }
+                            LogosText { objectName: "versionText"; Layout.fillWidth: true; wrapMode: Text.Wrap; textFormat: Text.PlainText; text: root.st.version || "—" }
+                        }
                     }
 
-                    RowLayout {
+                    // Values that can be long: the label above, the value the card's width.
+                    ColumnLayout {
                         Layout.fillWidth: true
-                        spacing: 20
+                        spacing: Theme.spacing.tiny
                         LogosText { text: "Cache directory"; color: Theme.palette.textTertiary }
                         LogosText {
                             objectName: "cacheDirText"
@@ -280,9 +333,9 @@ Item {
                             text: (root.active && root.st.cacheDir ? root.st.cacheDir : root.cfg.cacheDir) || "—"
                         }
                     }
-                    RowLayout {
+                    ColumnLayout {
                         Layout.fillWidth: true
-                        spacing: 20
+                        spacing: Theme.spacing.tiny
                         LogosText { text: "Open to other programs"; color: Theme.palette.textTertiary }
                         LogosText {
                             objectName: "exposedText"
@@ -306,6 +359,7 @@ Item {
                     LogosText {
                         Layout.fillWidth: true
                         visible: root.running && root.num(root.st.chainAgeSecs) > 10
+                        wrapMode: Text.Wrap
                         textFormat: Text.PlainText
                         color: Theme.palette.textTertiary
                         text: "Status sampled " + root.num(root.st.chainAgeSecs) + " s ago."
@@ -323,125 +377,145 @@ Item {
                               : (backend.lastError || root.st.lastError || "")
                     }
 
+                    // The buttons stack where they don't fit in a row.
                     RowLayout {
-                        spacing: 10
-                        LogosButton {
-                            objectName: "startButton"
-                            text: "Start"
-                            enabled: root.ready && root.stopped && !backend.busy
-                            onClicked: backend.start()
-                        }
-                        LogosButton {
-                            objectName: "stopButton"
-                            text: "Stop"
-                            enabled: root.ready && root.active && !backend.busy
-                            onClicked: backend.stop()
+                        Layout.fillWidth: true
+                        spacing: Theme.spacing.medium
+                        LogosButtonRow {
+                            id: nodeButtons
+                            objectName: "nodeButtons"
+                            Layout.fillWidth: true
+                            stackOnPhone: false
+                            alignment: Qt.AlignLeft
+                            leftActions: [
+                                LogosButton {
+                                    objectName: "startButton"
+                                    text: "Start"
+                                    enabled: root.ready && root.stopped && !backend.busy
+                                    onClicked: backend.start()
+                                },
+                                LogosButton {
+                                    objectName: "stopButton"
+                                    text: "Stop"
+                                    enabled: root.ready && root.active && !backend.busy
+                                    onClicked: backend.stop()
+                                }
+                            ]
                         }
                         LogosSpinner { visible: root.ready && backend.busy; running: visible }
                     }
                 }
             }
 
-            LogosText {
+            LogosNotice {
                 objectName: "mainnetNotice"
                 Layout.fillWidth: true
-                visible: root.ready && backend.network === "mainnet" && root.stopped
-                wrapMode: Text.Wrap
-                textFormat: Text.PlainText
-                color: Theme.palette.warning
-                text: "A mainnet node keeps the whole chain, unpruned: about 300 GB in "
+                severity: LogosNotice.Warning
+                shown: root.ready && backend.network === "mainnet" && root.stopped
+                message: "A mainnet node keeps the whole chain, unpruned: about 300 GB in "
                     + (root.cfg.cacheDir || "its cache directory") + ". The first sync takes hours to days."
             }
 
+            // The form keeps the page's side margins inside the card.
             LogosFrame {
                 Layout.fillWidth: true
                 backgroundColor: Theme.palette.surfaceRaised
                 borderColor: Theme.palette.borderSecondary
                 radius: Theme.spacing.radiusLarge
-                padding: Theme.spacing.large
+                topPadding: Theme.spacing.large
+                bottomPadding: Theme.spacing.large
+                leftPadding: 0
+                rightPadding: 0
 
-                contentItem: ColumnLayout {
+                contentItem: LogosFormLayout {
+                    id: settingsForm
                     objectName: "settingsForm"
-                    spacing: 8
+                    // As wide as the card, as the other cards' contents are.
+                    maximumWidth: width
                     enabled: root.cfgRead && root.stopped && !backend.busy
+                    leftActions: [ LogosButton { objectName: "revertButton"; text: "Revert"; onClicked: root.loadForm() } ]
+                    rightActions: [ LogosButton { objectName: "saveButton"; text: "Save settings"; enabled: root.formValid; onClicked: root.saveForm() } ]
 
-                    LogosText { text: "Settings for " + (root.ready ? backend.network : "") + " (apply on the next start)"; font.weight: Theme.typography.weightBold }
-
-                    GridLayout {
-                        Layout.fillWidth: true
-                        columns: 2
-                        columnSpacing: 12
-                        rowSpacing: 8
-                        LogosText { text: "Cache directory"; color: Theme.palette.textTertiary }
-                        LogosTextField { id: cacheDirField; objectName: "cacheDirField"; Layout.fillWidth: true }
-                        LogosText { text: "Listen address"; color: Theme.palette.textTertiary }
-                        LogosTextField { id: listenField; objectName: "listenField"; Layout.fillWidth: true; placeholderText: "where other Zcash nodes reach this one" }
-                        LogosText { text: "Initial peers"; color: Theme.palette.textTertiary }
-                        LogosTextField { id: peersField; objectName: "peersField"; Layout.fillWidth: true; placeholderText: "25" }
-                        LogosText { text: "Log filter"; color: Theme.palette.textTertiary }
-                        LogosTextField { id: logFilterField; objectName: "logFilterField"; Layout.fillWidth: true; placeholderText: "info" }
-                        LogosText { visible: root.ready && backend.network === "regtest"; text: "Miner address"; color: Theme.palette.textTertiary }
-                        LogosTextField { id: minerField; visible: root.ready && backend.network === "regtest"; Layout.fillWidth: true }
+                    LogosText {
+                        text: "Settings for " + (root.ready ? backend.network : "") + " (apply on the next start)"
+                        wrapMode: Text.Wrap
+                        font.weight: Theme.typography.weightBold
+                    }
+                    LogosFormField { label: "Cache directory"; LogosTextField { id: cacheDirField; objectName: "cacheDirField" } }
+                    LogosFormField { label: "Listen address"; LogosTextField { id: listenField; objectName: "listenField"; placeholderText: "where other Zcash nodes reach this one" } }
+                    LogosFormField { label: "Initial peers"; narrow: true; LogosTextField { id: peersField; objectName: "peersField"; placeholderText: "25" } }
+                    LogosFormField { label: "Log filter"; narrow: true; LogosTextField { id: logFilterField; objectName: "logFilterField"; placeholderText: "info" } }
+                    LogosFormField {
+                        label: "Miner address"
+                        visible: root.ready && backend.network === "regtest"
+                        LogosTextField { id: minerField; objectName: "minerField" }
                     }
 
-                    LogosText { Layout.topMargin: 8; text: "Open to other programs on this computer"; font.weight: Theme.typography.weightBold }
                     LogosText {
-                        Layout.fillWidth: true
+                        text: "Open to other programs on this computer"
+                        wrapMode: Text.Wrap
+                        font.weight: Theme.typography.weightBold
+                    }
+                    LogosText {
                         wrapMode: Text.Wrap
                         color: Theme.palette.textSecondary
                         text: "Off by default. The wallet does not need them: it reaches the node over Logos IPC. "
                             + "Turn one on only for another program on this computer that asks for it."
                     }
 
-                    RowLayout {
-                        Layout.fillWidth: true
-                        spacing: 12
-                        LogosSwitch {
-                            objectName: "exposeLwdSwitch"
-                            Layout.preferredWidth: 200
-                            text: "lightwalletd gRPC"
-                            checkable: false
-                            checked: root.lwdOn
-                            onClicked: root.toggleExpose("lightwalletd")
+                    // A port's switch turns it on through its warning; the address is where it listens.
+                    LogosFormField {
+                        label: "lightwalletd gRPC"
+                        ColumnLayout {
+                            spacing: Theme.spacing.small
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: Theme.spacing.medium
+                                LogosSwitch {
+                                    objectName: "exposeLwdSwitch"
+                                    Accessible.name: "Open lightwalletd gRPC to other programs"
+                                    checkable: false
+                                    checked: root.lwdOn
+                                    onClicked: root.toggleExpose("lightwalletd")
+                                }
+                                LogosTextField { id: lwdField; objectName: "exposeLwdField"; Layout.fillWidth: true; enabled: root.lwdOn; placeholderText: root.suggested("lightwalletd") }
+                            }
+                            LogosText {
+                                Layout.fillWidth: true
+                                visible: root.lwdOn
+                                wrapMode: Text.Wrap
+                                color: Theme.palette.warning
+                                text: "No TLS and no authentication: any program on this computer, or a web page in a browser here, "
+                                      + "can read the chain and send transactions through it."
+                                      + (lwdField.text.trim() !== "" && !root.loopback(lwdField.text) ? " This address is reachable from other computers too." : "")
+                            }
                         }
-                        LogosTextField { id: lwdField; objectName: "exposeLwdField"; Layout.fillWidth: true; enabled: root.lwdOn; placeholderText: root.suggested("lightwalletd") }
                     }
-                    LogosText {
-                        Layout.fillWidth: true
-                        visible: root.lwdOn
-                        wrapMode: Text.Wrap
-                        color: Theme.palette.warning
-                        text: "No TLS and no authentication: any program on this computer, or a web page in a browser here, "
-                              + "can read the chain and send transactions through it."
-                              + (lwdField.text.trim() !== "" && !root.loopback(lwdField.text) ? " This address is reachable from other computers too." : "")
-                    }
-
-                    RowLayout {
-                        Layout.fillWidth: true
-                        spacing: 12
-                        LogosSwitch {
-                            objectName: "exposeRpcSwitch"
-                            Layout.preferredWidth: 200
-                            text: "JSON-RPC"
-                            checkable: false
-                            checked: root.rpcOn
-                            onClicked: root.toggleExpose("jsonRpc")
+                    LogosFormField {
+                        label: "JSON-RPC"
+                        ColumnLayout {
+                            spacing: Theme.spacing.small
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: Theme.spacing.medium
+                                LogosSwitch {
+                                    objectName: "exposeRpcSwitch"
+                                    Accessible.name: "Open JSON-RPC to other programs"
+                                    checkable: false
+                                    checked: root.rpcOn
+                                    onClicked: root.toggleExpose("jsonRpc")
+                                }
+                                LogosTextField { id: rpcField; objectName: "exposeRpcField"; Layout.fillWidth: true; enabled: root.rpcOn; placeholderText: root.suggested("jsonRpc") }
+                            }
+                            LogosText {
+                                Layout.fillWidth: true
+                                visible: root.rpcOn
+                                wrapMode: Text.Wrap
+                                color: Theme.palette.warning
+                                text: "No TLS. Callers need the cookie Zebra writes in the cache directory, but any program on this computer can reach the port, and so can web pages in a browser here."
+                                      + (rpcField.text.trim() !== "" && !root.loopback(rpcField.text) ? " This address is reachable from other computers too." : "")
+                            }
                         }
-                        LogosTextField { id: rpcField; objectName: "exposeRpcField"; Layout.fillWidth: true; enabled: root.rpcOn; placeholderText: root.suggested("jsonRpc") }
-                    }
-                    LogosText {
-                        Layout.fillWidth: true
-                        visible: root.rpcOn
-                        wrapMode: Text.Wrap
-                        color: Theme.palette.warning
-                        text: "No TLS. Callers need the cookie Zebra writes in the cache directory, but any program on this computer can reach the port, and so can web pages in a browser here."
-                              + (rpcField.text.trim() !== "" && !root.loopback(rpcField.text) ? " This address is reachable from other computers too." : "")
-                    }
-
-                    RowLayout {
-                        Layout.topMargin: 8
-                        LogosButton { objectName: "saveButton"; text: "Save settings"; enabled: root.formValid; onClicked: root.saveForm() }
-                        LogosButton { text: "Revert"; onClicked: root.loadForm() }
                     }
                 }
             }
@@ -454,7 +528,7 @@ Item {
                 padding: Theme.spacing.large
 
                 contentItem: ColumnLayout {
-                    spacing: 6
+                    spacing: Theme.spacing.small
                     LogosText { text: "Node log"; font.weight: Theme.typography.weightBold }
                     LogosText {
                         objectName: "logText"
@@ -462,7 +536,7 @@ Item {
                         textFormat: Text.PlainText
                         wrapMode: Text.WrapAnywhere
                         font.family: Theme.typography.mono
-                        font.pixelSize: 11
+                        font.pixelSize: Theme.typography.secondaryText
                         color: Theme.palette.textTertiary
                         text: root.ready && backend.logText ? backend.logText : "No log yet."
                     }
@@ -471,11 +545,11 @@ Item {
         }
     }
 
+    // Centred on a desktop, a sheet across the bottom of a phone-wide view.
     LogosWarningDialog {
         id: exposeDialog
         objectName: "exposeDialog"
-        anchors.centerIn: parent
-        width: Math.min(parent.width - 40, 560)
+        preferredWidth: 560
         title: root.confirmKind === "lightwalletd" ? "Open lightwalletd gRPC to other programs?" : "Open JSON-RPC to other programs?"
         message: root.confirmKind === "lightwalletd"
                  ? "This opens a TCP port with no TLS and no authentication. Anything that reaches it can read the chain and "
@@ -485,7 +559,7 @@ Item {
                    + "program on this computer can reach the port, and so can web pages open in a browser on this computer. "
                    + "The wallet does not need it."
         onClosed: root.confirmKind = ""
-        leftActions: [ LogosButton { text: "Cancel"; onClicked: exposeDialog.close() } ]
+        leftActions: [ LogosButton { objectName: "exposeCancelButton"; text: "Cancel"; onClicked: exposeDialog.close() } ]
         rightActions: [ LogosButton { objectName: "exposeConfirmButton"; text: "Open the port"; onClicked: root.confirmExpose() } ]
     }
 }
