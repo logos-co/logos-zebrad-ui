@@ -134,10 +134,9 @@ void ZebradBackend::probeRegtest() {
 }
 
 // One read at a time. A reply from before a switch of network or a save is dropped, and settings
-// still missing then are read again at once. A network with a save out is read once the save is in.
+// still missing then are read again at once.
 void ZebradBackend::loadConfig() {
     if (!isContextReady() || m_unloading || m_configReading) return;
-    if (m_saves.value(network()).out > 0) return;
     m_configReading = true;
     const quint64 gen = m_configGen;
     modules().zebrad_module.getConfigAsyncResult(network(), [this, gen](logos::AsyncResult<QVariantMap> r) {
@@ -150,8 +149,9 @@ void ZebradBackend::loadConfig() {
     });
 }
 
+// Not while a save is out: its reply is for the network shown.
 void ZebradBackend::selectNetwork(QString n) {
-    if (m_unloading || n == network()) return;
+    if (m_unloading || saving() || n == network()) return;
     setNetwork(n);
     setConfigJson({});  // the form waits for this network's settings rather than show the last one's
     ++m_configGen;
@@ -159,40 +159,41 @@ void ZebradBackend::selectNetwork(QString n) {
     loadConfig();
 }
 
-// Only the latest save to a network counts, and only while that network is shown: its reply
-// replaces the form, or shows why it failed. A network switched away from and back to while a
-// save was out isn't read until every save to it is in, so the form waits for what was written.
+// One save at a time, and the network can't be switched while it is out, so its reply is the
+// latest. A refused save wrote nothing (the module checks every setting first): the settings stay
+// and the form keeps what was typed. A save with no reply may have been written or not, so the
+// settings are read again. A switch to the running node's network meanwhile drops the reply.
 void ZebradBackend::saveConfig(QString configJson) {
-    if (!isContextReady() || m_unloading) return;
+    if (!isContextReady() || m_unloading || saving()) return;
     const QString n = network();
     const QVariantMap cfg = integral(QJsonDocument::fromJson(configJson.toUtf8()).object().toVariantMap());
     ++m_configGen;  // a read sent before this save would bring back the settings it replaces
-    Saves& saves = m_saves[n];
-    ++saves.out;
-    const quint64 save = ++saves.latest;
-    modules().zebrad_module.configureAsyncResult(n, cfg, [this, n, save](logos::AsyncResult<LogosResult> r) {
-        Saves& saves = m_saves[n];
-        --saves.out;
-        const QString error = !r.ok()             ? describe(r.error)
-                            : !r.value.success    ? describe(r.value.error.toString())
-                                                  : QString();
-        if (save == saves.latest) {
-            if (n != network()) {
-                if (!error.isEmpty())
-                    qWarning().noquote() << "zebrad_ui: saving the" << n << "settings failed:" << error;
-            } else if (!error.isEmpty()) {
-                setLastError(error);
-            } else {
-                setLastError({});
-                setConfigJson(toJson(r.value.value.toMap()));
-            }
+    setSaving(true);
+    modules().zebrad_module.configureAsyncResult(n, cfg, [this, n](logos::AsyncResult<LogosResult> r) {
+        setSaving(false);
+        const QString error = !r.ok()          ? describe(r.error)
+                            : !r.value.success ? describe(r.value.error.toString())
+                                               : QString();
+        if (n != network()) {
+            if (!error.isEmpty())
+                qWarning().noquote() << "zebrad_ui: saving the" << n << "settings failed:" << error;
+        } else if (!r.ok()) {
+            setLastError(error);
+            setConfigJson({});
+            ++m_configGen;
+            loadConfig();
+        } else if (!error.isEmpty()) {
+            setLastError(error);
+        } else {
+            setLastError({});
+            setConfigJson(toJson(r.value.value.toMap()));
         }
-        if (saves.out == 0 && n == network() && this->configJson().isEmpty()) loadConfig();
+        configureWaiting();
     });
 }
 
 void ZebradBackend::start() {
-    if (!isContextReady() || m_unloading || busy()) return;
+    if (!isContextReady() || m_unloading || busy() || saving()) return;
     setBusy(true);
     setLastError({});
     modules().zebrad_module.startAsyncResult(network(), [this](logos::AsyncResult<LogosResult> r) {
@@ -242,11 +243,12 @@ QString ZebradBackend::deliver(const QString& dispatch, const QString& intent,
 
 // Whether the node is stopped is known from the first status that answers, and whether regtest is
 // one of the networks from the first regtest probe that answers; a failed call says only that the
-// module didn't. A delivery waits for what its network needs, at most kWaitMs, and is then answered
-// as things stand. No status reply by then is a module that isn't answering, as a failed call is.
+// module didn't. A delivery waits for what its network needs, and for a save in flight, at most
+// kWaitMs, and is then answered as things stand. No status reply by then is a module that isn't
+// answering, as a failed call is.
 bool ZebradBackend::readyFor(const QString& network) const {
-    if (network == kRegtest) return m_statusKnown && m_regtestProbed;
-    if (network == QLatin1String("mainnet") || network == QLatin1String("testnet")) return m_statusKnown;
+    if (network == kRegtest) return m_statusKnown && m_regtestProbed && !saving();
+    if (network == QLatin1String("mainnet") || network == QLatin1String("testnet")) return m_statusKnown && !saving();
     return true;  // none asked for, or one never offered
 }
 
@@ -272,7 +274,13 @@ void ZebradBackend::configure(const QString& dispatch, const QString& network) {
     }
     const QJsonArray networks = QJsonDocument::fromJson(networksJson().toUtf8()).array();
     const bool known = network.isEmpty() || networks.contains(network);
-    if (known && !network.isEmpty() && isStopped(state())) selectNetwork(network);
+    const bool switching = known && !network.isEmpty() && network != this->network() && isStopped(state());
+    // A save still out at the end of the wait: the view can't switch yet.
+    if (switching && saving()) {
+        answer(dispatch, false, QStringLiteral("failed"), kIntentCallMs);
+        return;
+    }
+    if (switching) selectNetwork(network);
     answer(dispatch, known, known ? QString() : QStringLiteral("bad_request"), kIntentCallMs);
 }
 

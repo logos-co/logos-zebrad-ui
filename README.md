@@ -30,10 +30,11 @@ arrives: the event marks state changes, while height and peers move between them
 are read on the first poll, and again on each one until a read succeeds: the form waits for them.
 So is the probe that asks `zebrad_module` whether it offers regtest, which the network picker
 waits for. One read and one probe are out at a time, and a read's reply from before a switch of
-network or a save is dropped, so a slow read can't reset the form. Only the latest save to a
-network counts, and only while that network is shown: its reply fills the form, or shows why it
-failed. A network isn't read while a save to it is out, so after switching away and back the form
-waits for what the save wrote.
+network or a save is dropped, so a slow read can't reset the form. One save is out at a time,
+and while it is the form, the network picker and Start wait for it, so its reply is always the
+latest. A refused save wrote nothing (the module checks every setting before it stores any): the
+form keeps what was typed and shows why. A save with no reply may have been stored or not, so
+the settings are read again.
 
 ## Intents
 
@@ -46,11 +47,13 @@ one for regtest also waits for the probe that asks whether the module offers it.
 no network, or for one that is never offered, is answered at once. A status that hasn't replied
 by then counts as one that failed: the module isn't answering, which the view treats as a stopped
 node. A regtest request whose probe hasn't answered by then is `failed`, not a `bad_request`:
-regtest may yet turn out to be offered. A request still waiting when the app unloads is answered
-`failed`, as is one that comes during the unload. The unload waits until `intents_module` has
-replied to the answer of every request the backend took, or the call has timed out. Once it is
-done, a request is refused: the host may tear the backend down before an answer could go out.
-Once the app unloads the backend starts nothing new.
+regtest may yet turn out to be offered. A request waits for a save in flight too, as the network
+can't be switched while it is out; one that would switch it with the save still out by then is
+`failed`. A request still waiting when the app unloads is answered `failed`, as is one that
+comes during the unload. The unload waits until `intents_module` has replied to the answer of
+every request the backend took, or the call has timed out. Once it is done, a request is refused:
+the host may tear the backend down before an answer could go out. Once the app unloads the
+backend starts nothing new.
 
 Only the backend answers it, when `intents_module` delivers it (`ZebradBackend::deliver`). The
 view doesn't answer on Basecamp's QML path, so an app that asks from its view (`logos.request`)

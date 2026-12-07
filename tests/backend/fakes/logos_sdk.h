@@ -128,10 +128,11 @@ struct ZebradModule {
         if (holdConfigReads) heldConfigReads.append([cb, r] { cb(r); });
         else QMetaObject::invokeMethod(&events, [cb, r] { cb(r); }, Qt::QueuedConnection);
     }
-    // configure(network, settings) takes them and answers with them, refusing the first
-    // refuseConfigures; the networks are kept here. While holdConfigures, the answers wait for
-    // answerConfigure(i), the i-th still held.
+    // configure(network, settings) takes them and answers with them, failing the first
+    // failConfigures calls (no reply) and refusing the first refuseConfigures; the networks are
+    // kept here. While holdConfigures, the answers wait for answerConfigure(i), the i-th still held.
     QStringList configured;
+    int failConfigures = 0;
     int refuseConfigures = 0;
     bool holdConfigures = false;
     QList<std::function<void()>> heldConfigures;
@@ -142,7 +143,10 @@ struct ZebradModule {
     void configureAsyncResult(const QString& network, const QVariantMap& settings, Cb cb, A&&...) {
         configured << network;
         logos::AsyncResult<LogosResult> r;
-        if (refuseConfigures > 0) {
+        if (failConfigures > 0) {
+            --failConfigures;
+            r.error = {"timeout", "no reply in 20000 ms", "zebrad_module"};
+        } else if (refuseConfigures > 0) {
             --refuseConfigures;
             r.value = {false, {}, QStringLiteral("port 8232 is in use")};
         } else {

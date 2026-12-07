@@ -132,6 +132,35 @@ private slots:
         QCOMPARE(m_backend->network(), QStringLiteral("regtest"));
     }
 
+    // The network can't be switched while a save is out: a delivery waits for the save...
+    void aDeliveryDuringASaveWaitsForIt() {
+        startBackend();
+        QTRY_VERIFY(!m_backend->configJson().isEmpty());
+        m_modules->zebrad_module.holdConfigures = true;
+        m_backend->saveConfig(QStringLiteral(R"({"dataDir":"/saved"})"));
+        deliver("d-28", "zcash.node.configure", R"({"network":"mainnet"})");
+        QTest::qWait(300);
+        QVERIFY(m_modules->responds.isEmpty());
+        m_modules->zebrad_module.answerConfigure();
+        QTRY_COMPARE(m_modules->responds.size(), 1);
+        QVERIFY(m_modules->responds.first().ok);
+        QCOMPARE(m_backend->network(), QStringLiteral("mainnet"));
+    }
+
+    // ...and one whose save is still out at the end of the wait failed: it wasn't shown.
+    void aDeliveryWhoseSaveOutlastsTheWaitFails() {
+        startBackend();
+        QTRY_VERIFY(!m_backend->configJson().isEmpty());
+        m_modules->zebrad_module.holdConfigures = true;
+        m_backend->saveConfig(QStringLiteral(R"({"dataDir":"/saved"})"));
+        deliver("d-29", "zcash.node.configure", R"({"network":"mainnet"})");
+        QTRY_COMPARE_WITH_TIMEOUT(m_modules->responds.size(), 1, 10000);
+        QVERIFY(!m_modules->responds.first().ok);
+        QCOMPARE(m_modules->responds.first().error, QStringLiteral("failed"));
+        QCOMPARE(m_backend->network(), QStringLiteral("testnet"));
+        m_modules->zebrad_module.answerConfigure();
+    }
+
     void anotherIntentIsRefusedAndNotAnswered() {
         startBackend();
         QCOMPARE(deliver("d-3", "zcash.wallet.unlock", "{}"), QString(R"({"ok":false})"));

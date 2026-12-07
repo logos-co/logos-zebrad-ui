@@ -200,7 +200,7 @@ Item {
                     LogosComboBox {
                         objectName: "networkCombo"
                         model: root.networks
-                        enabled: root.ready && root.stopped && !backend.busy
+                        enabled: root.ready && root.stopped && !backend.busy && !backend.saving
                         currentIndex: Math.max(0, root.networks.indexOf(root.ready ? backend.network : "testnet"))
                         onActivated: function(index) { backend.selectNetwork(root.networks[index]) }
                     }
@@ -377,7 +377,7 @@ Item {
                                 LogosButton {
                                     objectName: "startButton"
                                     text: "Start"
-                                    enabled: root.ready && root.stopped && !backend.busy
+                                    enabled: root.ready && root.stopped && !backend.busy && !backend.saving
                                     onClicked: backend.start()
                                 },
                                 LogosButton {
@@ -418,7 +418,7 @@ Item {
                     objectName: "settingsForm"
                     // As wide as the card, as the other cards' contents are.
                     maximumWidth: width
-                    enabled: root.cfgRead && root.stopped && !backend.busy
+                    enabled: root.cfgRead && root.stopped && !backend.busy && !backend.saving
                     leftActions: [ LogosButton { objectName: "revertButton"; text: "Revert"; onClicked: root.loadForm() } ]
                     rightActions: [ LogosButton { objectName: "saveButton"; text: "Save settings"; enabled: root.formValid; onClicked: root.saveForm() } ]
 
