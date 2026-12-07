@@ -151,20 +151,6 @@ Item {
         exposeDialog.close()
     }
 
-    // The views' QML path, which zcash_wallet_ui still asks on, until 0.5.
-    // Through intents_module, ZebradBackend::deliver answers instead.
-    Connections {
-        target: (typeof logos !== "undefined") ? logos : null
-        ignoreUnknownSignals: true
-        function onIntentRequested(requestId, intent, params, requesterName) {
-            if (intent !== "zcash.node.configure") return
-            var n = params && params.network ? String(params.network) : ""
-            if (n !== "" && root.networks.indexOf(n) < 0) { logos.respond(requestId, false, ({}), "bad_request"); return }
-            if (n !== "" && root.stopped) backend.selectNetwork(n)
-            logos.respond(requestId, true, ({}), "")
-        }
-    }
-
     // The stats' labels share the widest one's width, so their values line up.
     readonly property real statLabelWidth: Math.ceil(finalizedLabel.implicitWidth)
 

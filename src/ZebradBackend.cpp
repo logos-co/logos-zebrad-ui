@@ -2,6 +2,7 @@
 
 #include "logos_sdk.h"
 
+#include <QDebug>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -9,6 +10,7 @@
 #include <QStringList>
 
 #include <cmath>
+#include <utility>
 
 namespace {
 constexpr int kPollMs = 2000;
@@ -16,6 +18,11 @@ constexpr int kStartTimeoutMs = 30000;
 constexpr int kStopTimeoutMs = 40000;  // Zebra gives its tasks 20 s to wind down
 constexpr int kLogLines = 80;
 constexpr int kIntentCallMs = 10000;
+// How long a delivery waits for the node's first status and the regtest probe before it is
+// answered as things stand.
+constexpr int kWaitMs = 3 * kPollMs;
+// An answer sent as the app unloads, which waits for it: kept short.
+constexpr int kUnloadCallMs = 2000;
 const QString kConfigureIntent = QStringLiteral("zcash.node.configure");
 
 bool isStopped(const QString& s) {
@@ -58,6 +65,9 @@ QString compactLog(const QString& raw) {
 ZebradBackend::ZebradBackend(QObject* parent) : ZebradBackendSimpleSource(parent) {
     setNetwork(QStringLiteral("testnet"));
     setNetworksJson(QStringLiteral("[\"mainnet\",\"testnet\"]"));
+    m_wait.setSingleShot(true);
+    m_wait.setInterval(kWaitMs);
+    connect(&m_wait, &QTimer::timeout, this, [this] { configureWaiting(true); });
 }
 
 void ZebradBackend::onContextReady() {
@@ -90,10 +100,12 @@ void ZebradBackend::applyStatus(QVariantMap st) {
         setConfigJson({});
         loadConfig();
     }
+    m_statusKnown = true;
+    configureWaiting();
 }
 
 void ZebradBackend::poll() {
-    if (!isContextReady()) return;
+    if (!isContextReady() || m_unloading) return;
     modules().zebrad_module.statusAsyncResult([this](logos::AsyncResult<QVariantMap> r) {
         if (!r.ok()) { setState(QStringLiteral("unavailable")); return; }
         applyStatus(r.value);
@@ -105,13 +117,17 @@ void ZebradBackend::poll() {
 
 // regtest exists only where the module's instance holds a regtest.json; then it has defaults.
 void ZebradBackend::probeRegtest() {
+    if (m_unloading) return;
     modules().zebrad_module.defaultConfigAsyncResult(QStringLiteral("regtest"), [this](logos::AsyncResult<QVariantMap> r) {
-        if (r.ok() && !r.value.isEmpty()) setNetworksJson(QStringLiteral("[\"mainnet\",\"testnet\",\"regtest\"]"));
+        if (!r.ok()) return;
+        m_regtestProbed = true;
+        if (!r.value.isEmpty()) setNetworksJson(QStringLiteral("[\"mainnet\",\"testnet\",\"regtest\"]"));
+        configureWaiting();
     });
 }
 
 void ZebradBackend::loadConfig() {
-    if (!isContextReady()) return;
+    if (!isContextReady() || m_unloading) return;
     const QString n = network();
     modules().zebrad_module.getConfigAsyncResult(n, [this, n](logos::AsyncResult<QVariantMap> r) {
         if (r.ok() && n == network()) setConfigJson(toJson(r.value));
@@ -127,7 +143,7 @@ void ZebradBackend::selectNetwork(QString n) {
 }
 
 void ZebradBackend::saveConfig(QString configJson) {
-    if (!isContextReady()) return;
+    if (!isContextReady() || m_unloading) return;
     const QString n = network();
     const QVariantMap cfg = integral(QJsonDocument::fromJson(configJson.toUtf8()).object().toVariantMap());
     modules().zebrad_module.configureAsyncResult(n, cfg, [this, n](logos::AsyncResult<LogosResult> r) {
@@ -139,7 +155,7 @@ void ZebradBackend::saveConfig(QString configJson) {
 }
 
 void ZebradBackend::start() {
-    if (!isContextReady() || busy()) return;
+    if (!isContextReady() || m_unloading || busy()) return;
     setBusy(true);
     setLastError({});
     modules().zebrad_module.startAsyncResult(network(), [this](logos::AsyncResult<LogosResult> r) {
@@ -151,7 +167,7 @@ void ZebradBackend::start() {
 }
 
 void ZebradBackend::stop() {
-    if (!isContextReady() || busy()) return;
+    if (!isContextReady() || m_unloading || busy()) return;
     setBusy(true);
     m_stopping = true;
     modules().zebrad_module.stopAsyncResult([this](logos::AsyncResult<LogosResult> r) {
@@ -171,11 +187,34 @@ void ZebradBackend::refresh() {
 QString ZebradBackend::deliver(const QString& dispatch, const QString& intent,
                                const QString& paramsJson, const QString&) {
     if (intent != kConfigureIntent || !isContextReady()) return QStringLiteral("{\"ok\":false}");
+    // The unload is done and the host may tear the backend down: an answer could be lost.
+    if (m_unloadDone) {
+        qWarning().noquote() << "zebrad_ui: unloaded, so" << kConfigureIntent << dispatch << "is refused";
+        return QStringLiteral("{\"ok\":false}");
+    }
     const QString network = QJsonDocument::fromJson(paramsJson.toUtf8()).object()
                                 .value(QStringLiteral("network")).toString();
-    QMetaObject::invokeMethod(this, [this, dispatch, network] { configure(dispatch, network); },
-                              Qt::QueuedConnection);
+    ++m_answering;  // until intents_module has replied to its answer
+    QMetaObject::invokeMethod(this, [this, dispatch, network] {
+        if (m_unloading) { answer(dispatch, false, QStringLiteral("failed"), kUnloadCallMs); return; }
+        m_waiting.append({dispatch, network});
+        configureWaiting();
+    }, Qt::QueuedConnection);
     return QStringLiteral("{\"ok\":true}");
+}
+
+// Whether the node is stopped is known from the first status that answers, and whether regtest is
+// one of the networks from the first regtest probe that answers; a failed call says only that the
+// module didn't. Deliveries wait for both, at most kWaitMs, and are then answered as things stand.
+void ZebradBackend::configureWaiting(bool waited) {
+    if (m_waiting.isEmpty()) return;
+    if ((!m_statusKnown || !m_regtestProbed) && !waited) {
+        if (!m_wait.isActive()) m_wait.start();
+        return;
+    }
+    m_wait.stop();
+    const QList<Waiting> waiting = std::exchange(m_waiting, {});
+    for (const Waiting& w : waiting) configure(w.dispatch, w.network);
 }
 
 // The network asked for is shown if the node is stopped, as the network picker is.
@@ -183,7 +222,43 @@ void ZebradBackend::configure(const QString& dispatch, const QString& network) {
     const QJsonArray networks = QJsonDocument::fromJson(networksJson().toUtf8()).array();
     const bool known = network.isEmpty() || networks.contains(network);
     if (known && !network.isEmpty() && isStopped(state())) selectNetwork(network);
+    answer(dispatch, known, known ? QString() : QStringLiteral("bad_request"), kIntentCallMs);
+}
+
+// Being brought here is the whole request, so the answer is sent once: one that fails is logged,
+// and a refusal (intents_module no longer holds the delivery) is final.
+void ZebradBackend::answer(const QString& dispatch, bool ok, const QString& error, int timeoutMs) {
     modules().bind_intents(QStringLiteral("intents_module"))
-        .respondAsync(dispatch, known, QStringLiteral("{}"), known ? QString() : QStringLiteral("bad_request"),
-                      [](const QString&) {}, Timeout(kIntentCallMs));
+        .respondAsyncResult(dispatch, ok, QStringLiteral("{}"), error,
+                            [this, dispatch](logos::AsyncResult<QString> r) {
+            if (!r.ok())
+                qWarning().noquote() << "zebrad_ui: answering" << kConfigureIntent << dispatch
+                                     << "failed:" << describe(r.error);
+            else if (!QJsonDocument::fromJson(r.value.toUtf8()).object().value(QStringLiteral("ok")).toBool())
+                qWarning().noquote() << "zebrad_ui: intents_module refused the answer to"
+                                     << kConfigureIntent << dispatch << r.value;
+            answered();
+        }, Timeout(timeoutMs));
+}
+
+// Its answer's call has ended. An unload waiting for the answers is done after the last.
+void ZebradBackend::answered() {
+    if (--m_answering > 0 || !m_unloadWaits) return;
+    m_unloadWaits = false;
+    m_unloadDone = true;
+    unloadFinished();
+}
+
+// The deliveries still waiting are answered failed: the app went before it could act on them.
+// The unload is done once intents_module has replied to every answer, these and any already sent
+// or still to come; each call has a Timeout, so it ends. After that a delivery is refused.
+LogosShutdown ZebradBackend::aboutToUnload() {
+    m_unloading = true;
+    m_wait.stop();
+    if (m_poll) m_poll->stop();
+    const QList<Waiting> waiting = std::exchange(m_waiting, {});
+    for (const Waiting& w : waiting) answer(w.dispatch, false, QStringLiteral("failed"), kUnloadCallMs);
+    m_unloadWaits = m_answering > 0;
+    m_unloadDone = !m_unloadWaits;
+    return m_unloadWaits ? LogosShutdown::Asynchronous : LogosShutdown::Synchronous;
 }

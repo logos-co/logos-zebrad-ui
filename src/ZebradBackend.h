@@ -3,6 +3,7 @@
 #include "logos_module_context.h"
 #include "rep_ZebradBackend_source.h"
 
+#include <QList>
 #include <QTimer>
 #include <QVariantMap>
 
@@ -26,6 +27,7 @@ public:
 
 protected:
     void onContextReady() override;
+    LogosShutdown aboutToUnload() override;
 
 private:
     void poll();
@@ -33,7 +35,22 @@ private:
     void applyStatus(QVariantMap st);
     void probeRegtest();
     void configure(const QString& dispatch, const QString& network);
+    void configureWaiting(bool waited = false);
+    void answer(const QString& dispatch, bool ok, const QString& error, int timeoutMs);
+    void answered();
 
     QTimer* m_poll = nullptr;
     bool m_stopping = false;
+    // Deliveries waiting for the first status and regtest probe that answer.
+    struct Waiting { QString dispatch, network; };
+    QList<Waiting> m_waiting;
+    bool m_statusKnown = false;
+    bool m_regtestProbed = false;  // the probe has an answer
+    QTimer m_wait;
+    // Deliveries taken whose answer intents_module hasn't replied to, or whose call hasn't
+    // failed, yet: the unload waits for them.
+    int m_answering = 0;
+    bool m_unloading = false;    // aboutToUnload() ran: nothing new starts, a delivery is answered failed
+    bool m_unloadWaits = false;  // it returned Asynchronous and unloadFinished() hasn't run
+    bool m_unloadDone = false;   // it returned Synchronous or unloadFinished() ran: deliveries are refused
 };

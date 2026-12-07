@@ -33,12 +33,28 @@ arrives: the event marks state changes, while height and peers move between them
 The app **provides** `zcash.node.configure` (handoff). A request may carry
 `{"network": "mainnet"}`; if the node is stopped the view switches to that network. A
 network it doesn't know is a `bad_request`. The Zcash wallet's "Manage local node…" sends it.
+Until a status call and the regtest probe have answered, the backend can't tell whether the node
+is stopped or whether the module offers regtest, so a request waits for both, 6 s at most, and is
+then answered as things stand. A request still waiting when the app unloads is answered `failed`,
+as is one that comes during the unload. The unload waits until `intents_module` has replied to
+the answer of every request the backend took, or the call has timed out. Once it is done, a
+request is refused: the host may tear the backend down before an answer could go out. Once the
+app unloads the backend starts nothing new.
 
-Through `intents_module` the backend answers it (`ZebradBackend::deliver`). Until 0.5 the view
-also answers it on Basecamp's QML path, which apps' views ask on: `zcash_wallet_ui` does.
+Only the backend answers it, when `intents_module` delivers it (`ZebradBackend::deliver`). The
+view doesn't answer on Basecamp's QML path, so an app that asks from its view (`logos.request`)
+gets no answer: ask from your backend. CI fails if the view asks or answers an intent itself.
+The answer is sent once. If the call fails, or `intents_module` refuses it because it no longer
+holds the delivery, the backend logs it and doesn't send it again.
+
 `tests/intents.mjs` asks from another app's backend, `tests/fixtures/node_configure_requester`,
 which `nix run .#ui-tests` installs beside this app. `nix flake check` (`intent-provider`)
 checks that the backend module takes deliveries and that its `metadata.json` provides the intent.
+`backend-tests` (`tests/backend`, in CI) builds `ZebradBackend` against fakes of the SDK the
+builder generates and drives `deliver()`, with `intents_module` taking, failing and refusing the
+answer, and with requests that come before a status or the regtest probe has answered or as the
+app unloads, while answers are still out and after the unload is done. It also unloads with a
+start or a stop still out, and calls every slot after it.
 
 ## Backend
 
