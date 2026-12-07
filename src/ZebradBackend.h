@@ -35,6 +35,7 @@ private:
     void applyStatus(QVariantMap st);
     void probeRegtest();
     void configure(const QString& dispatch, const QString& network);
+    bool offered(const QString& network) const;
     bool readyFor(const QString& network) const;
     void configureWaiting(bool waited = false);
     void answer(const QString& dispatch, bool ok, const QString& error, int timeoutMs);

@@ -47,9 +47,9 @@ one for regtest also waits for the probe that asks whether the module offers it.
 no network, or for one that is never offered, is answered at once. A status that hasn't replied
 by then counts as one that failed: the module isn't answering, which the view treats as a stopped
 node. A regtest request whose probe hasn't answered by then is `failed`, not a `bad_request`:
-regtest may yet turn out to be offered. A request waits for a save in flight too, as the network
-can't be switched while it is out; one that would switch it with the save still out by then is
-`failed`. A request still waiting when the app unloads is answered `failed`, as is one that
+regtest may yet turn out to be offered. A request for another network waits for a save in
+flight too, as the network can't be switched while it is out. It is `failed` if the save is still
+out by then, or if the save fails: switching would clear the error and what was typed. A request still waiting when the app unloads is answered `failed`, as is one that
 comes during the unload. The unload waits until `intents_module` has replied to the answer of
 every request the backend took, or the call has timed out. Once it is done, a request is refused:
 the host may tear the backend down before an answer could go out. Once the app unloads the
