@@ -58,9 +58,13 @@
           methods=$(lm methods "$plugin" --json | jq -c '[.[].name]')
           test "$methods" = '["view_endpoint","deliver"]' \
             || { echo "FAIL: the backend module's methods are $methods"; exit 1; }
-          if grep -aq "has no QString deliver" "$plugin"; then
-            echo "FAIL: ZebradBackend has no deliver(), so every delivery is refused"; exit 1
-          fi
+          rc=0
+          grep -aq "has no QString deliver" "$plugin" || rc=$?
+          case $rc in
+            0) echo "FAIL: ZebradBackend has no deliver(), so every delivery is refused"; exit 1 ;;
+            1) ;;
+            *) echo "FAIL: grep failed ($rc)"; exit 1 ;;
+          esac
           echo "PASS: the backend module hands deliveries to ZebradBackend::deliver()"
           jq -e '.provides | any(.intent == "zcash.node.configure" and .handoff == true)' \
             ${app}/lib/zebrad_ui_backend/metadata.json > /dev/null \
@@ -68,13 +72,31 @@
           echo "PASS: the backend's metadata.json provides zcash.node.configure"
           touch $out
         '';
+
+      # tests/backend: ZebradBackend itself against fakes of the SDK the builder generates:
+      # deliver(), with intents_module failing or refusing the answer, the unload waiting for the
+      # answers and starting nothing new, and the settings reads and the regtest probe.
+      backendTests = system:
+        let pkgs = logos-module-builder.inputs.nixpkgs.legacyPackages.${system};
+        in pkgs.stdenv.mkDerivation {
+          name = "zebrad-ui-backend-tests";
+          src = ./.;
+          nativeBuildInputs = [ pkgs.cmake pkgs.ninja ];
+          buildInputs = [ pkgs.qt6.qtbase pkgs.qt6.qtremoteobjects ];
+          dontWrapQtApps = true;
+          cmakeDir = "../tests/backend";
+          doCheck = true;
+          checkPhase = "./deliver_test && ./unload_test && ./settings_test";
+          installPhase = "touch $out";
+        };
     in
     module // {
       apps = builtins.mapAttrs (system: apps:
         if system == "x86_64-windows" || !(apps ? ui-tests) then apps else withRequester system apps)
         module.apps;
       checks = builtins.mapAttrs (system: checks:
-        if system == "x86_64-windows" then checks else checks // { intent-provider = intentProvider system; })
+        if system == "x86_64-windows" then checks
+        else checks // { intent-provider = intentProvider system; backend-tests = backendTests system; })
         module.checks;
     };
 }
