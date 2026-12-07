@@ -106,10 +106,37 @@ struct ZebradModule {
         if (holdProbes) heldProbes.append([cb, r] { cb(r); });
         else QMetaObject::invokeMethod(&events, [cb, r] { cb(r); }, Qt::QueuedConnection);
     }
-    int getConfigCalls = 0;
-    template <typename... A> void getConfigAsyncResult(A&&...) { ++getConfigCalls; }
-    QStringList configured;  // the networks configure() was called for
-    template <typename... A> void configureAsyncResult(const QString& network, A&&...) { configured << network; }
+    // getConfig(network) answers {"dataDir": "/data/<network>"}, failing the first
+    // failConfigReads reads; counts them in configReads. While holdConfigReads, the answers wait
+    // for answerConfigRead(), oldest first.
+    int failConfigReads = 0;
+    int configReads = 0;
+    bool holdConfigReads = false;
+    QList<std::function<void()>> heldConfigReads;
+    void answerConfigRead() {
+        if (!heldConfigReads.isEmpty()) heldConfigReads.takeFirst()();
+    }
+    template <typename Cb, typename... A> void getConfigAsyncResult(const QString& network, Cb cb, A&&...) {
+        ++configReads;
+        logos::AsyncResult<QVariantMap> r;
+        if (failConfigReads > 0) {
+            --failConfigReads;
+            r.error = {"call_failed", "auth token not recognized", "zebrad_module"};
+        } else {
+            r.value = {{QStringLiteral("dataDir"), QStringLiteral("/data/") + network}};
+        }
+        if (holdConfigReads) heldConfigReads.append([cb, r] { cb(r); });
+        else QMetaObject::invokeMethod(&events, [cb, r] { cb(r); }, Qt::QueuedConnection);
+    }
+    // configure(network, settings) takes them and answers with them; the networks are kept here.
+    QStringList configured;
+    template <typename Cb, typename... A>
+    void configureAsyncResult(const QString& network, const QVariantMap& settings, Cb cb, A&&...) {
+        configured << network;
+        logos::AsyncResult<LogosResult> r;
+        r.value = {true, settings, {}};
+        QMetaObject::invokeMethod(&events, [cb, r] { cb(r); }, Qt::QueuedConnection);
+    }
     // start() and stop() are named in `operations`, in order, and wait for answerOperation(),
     // oldest first.
     QStringList operations;

@@ -26,7 +26,11 @@ nix build .#lgx
   reaches the node over Logos IPC.
 
 The view polls `status()` and the log tail every 2 s, and applies `zebradStateChanged` as it
-arrives: the event marks state changes, while height and peers move between them.
+arrives: the event marks state changes, while height and peers move between them. The settings
+are read on the first poll, and again on each one until a read succeeds: the form waits for them.
+So is the probe that asks `zebrad_module` whether it offers regtest, which the network picker
+waits for. One read and one probe are out at a time, and a read's reply from before a switch of
+network or a save is dropped, so a slow read can't reset the form.
 
 ## Intents
 
@@ -54,7 +58,9 @@ checks that the backend module takes deliveries and that its `metadata.json` pro
 builder generates and drives `deliver()`, with `intents_module` taking, failing and refusing the
 answer, and with requests that come before a status or the regtest probe has answered or as the
 app unloads, while answers are still out and after the unload is done. It also unloads with a
-start or a stop still out, and calls every slot after it.
+start or a stop still out and calls every slot after it, and checks that a failed first settings
+read and a failed first probe are asked again, that one of each is out at a time and that a read's
+reply from before a switch of network or a save is dropped.
 
 ## Backend
 

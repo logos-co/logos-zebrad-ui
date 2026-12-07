@@ -73,9 +73,9 @@
           touch $out
         '';
 
-      # tests/backend: deliver() through ZebradBackend itself, against fakes of the SDK the
-      # builder generates, so intents_module can fail or refuse the answer, and the unload
-      # waiting for the answers and starting nothing new.
+      # tests/backend: ZebradBackend itself against fakes of the SDK the builder generates:
+      # deliver(), with intents_module failing or refusing the answer, the unload waiting for the
+      # answers and starting nothing new, and the settings reads and the regtest probe.
       backendTests = system:
         let pkgs = logos-module-builder.inputs.nixpkgs.legacyPackages.${system};
         in pkgs.stdenv.mkDerivation {
@@ -86,7 +86,7 @@
           dontWrapQtApps = true;
           cmakeDir = "../tests/backend";
           doCheck = true;
-          checkPhase = "./deliver_test && ./unload_test";
+          checkPhase = "./deliver_test && ./unload_test && ./settings_test";
           installPhase = "touch $out";
         };
     in

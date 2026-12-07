@@ -45,8 +45,13 @@ private:
     struct Waiting { QString dispatch, network; };
     QList<Waiting> m_waiting;
     bool m_statusKnown = false;
-    bool m_regtestProbed = false;  // the probe has an answer
+    bool m_regtestProbed = false;  // the probe has an answer; a failed one is asked again
+    bool m_probing = false;        // one probe at a time
     QTimer m_wait;
+    // One settings read at a time. A switch of network or a save makes a newer generation, and a
+    // reply from an older one is dropped.
+    bool m_configReading = false;
+    quint64 m_configGen = 0;
     // Deliveries taken whose answer intents_module hasn't replied to, or whose call hasn't
     // failed, yet: the unload waits for them.
     int m_answering = 0;

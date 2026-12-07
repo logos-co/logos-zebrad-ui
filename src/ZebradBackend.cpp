@@ -81,9 +81,7 @@ void ZebradBackend::onContextReady() {
     m_poll->setInterval(kPollMs);
     connect(m_poll, &QTimer::timeout, this, [this] { poll(); });
     m_poll->start();
-    probeRegtest();
-    loadConfig();
-    poll();
+    poll();  // probes regtest and reads the settings too
 }
 
 void ZebradBackend::applyStatus(QVariantMap st) {
@@ -98,6 +96,7 @@ void ZebradBackend::applyStatus(QVariantMap st) {
     if (!running.isEmpty() && state != QLatin1String("stopped") && running != network()) {
         setNetwork(running);  // show the node that is actually running
         setConfigJson({});
+        ++m_configGen;
         loadConfig();
     }
     m_statusKnown = true;
@@ -106,6 +105,10 @@ void ZebradBackend::applyStatus(QVariantMap st) {
 
 void ZebradBackend::poll() {
     if (!isContextReady() || m_unloading) return;
+    // The regtest probe and a settings read can fail while the backend comes up, and the network
+    // picker and the form wait for them: ask again on each poll until they're answered.
+    if (!m_regtestProbed) probeRegtest();
+    if (configJson().isEmpty()) loadConfig();
     modules().zebrad_module.statusAsyncResult([this](logos::AsyncResult<QVariantMap> r) {
         if (!r.ok()) { setState(QStringLiteral("unavailable")); return; }
         applyStatus(r.value);
@@ -116,9 +119,12 @@ void ZebradBackend::poll() {
 }
 
 // regtest exists only where the module's instance holds a regtest.json; then it has defaults.
+// One probe at a time.
 void ZebradBackend::probeRegtest() {
-    if (m_unloading) return;
+    if (m_unloading || m_probing) return;
+    m_probing = true;
     modules().zebrad_module.defaultConfigAsyncResult(QStringLiteral("regtest"), [this](logos::AsyncResult<QVariantMap> r) {
+        m_probing = false;
         if (!r.ok()) return;
         m_regtestProbed = true;
         if (!r.value.isEmpty()) setNetworksJson(QStringLiteral("[\"mainnet\",\"testnet\",\"regtest\"]"));
@@ -126,11 +132,19 @@ void ZebradBackend::probeRegtest() {
     });
 }
 
+// One read at a time. A reply from before a switch of network or a save is dropped, and settings
+// still missing then are read again at once.
 void ZebradBackend::loadConfig() {
-    if (!isContextReady() || m_unloading) return;
-    const QString n = network();
-    modules().zebrad_module.getConfigAsyncResult(n, [this, n](logos::AsyncResult<QVariantMap> r) {
-        if (r.ok() && n == network()) setConfigJson(toJson(r.value));
+    if (!isContextReady() || m_unloading || m_configReading) return;
+    m_configReading = true;
+    const quint64 gen = m_configGen;
+    modules().zebrad_module.getConfigAsyncResult(network(), [this, gen](logos::AsyncResult<QVariantMap> r) {
+        m_configReading = false;
+        if (gen != m_configGen) {
+            if (configJson().isEmpty()) loadConfig();
+            return;
+        }
+        if (r.ok()) setConfigJson(toJson(r.value));
     });
 }
 
@@ -138,6 +152,7 @@ void ZebradBackend::selectNetwork(QString n) {
     if (n == network()) return;
     setNetwork(n);
     setConfigJson({});  // the form waits for this network's settings rather than show the last one's
+    ++m_configGen;
     setLastError({});
     loadConfig();
 }
@@ -150,7 +165,9 @@ void ZebradBackend::saveConfig(QString configJson) {
         if (!r.ok()) { setLastError(describe(r.error)); return; }
         if (!r.value.success) { setLastError(describe(r.value.error.toString())); return; }
         setLastError({});
-        if (n == network()) setConfigJson(toJson(r.value.value.toMap()));
+        if (n != network()) return;
+        ++m_configGen;  // a read sent before this reply would bring back the settings it replaced
+        setConfigJson(toJson(r.value.value.toMap()));
     });
 }
 

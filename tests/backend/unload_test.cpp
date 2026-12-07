@@ -55,7 +55,7 @@ private slots:
     void nothingStartsAfterTheUnload() {
         startBackend();
         m_backend->_logosCoreAboutToUnload_();
-        const int polls = node().statusCalls, reads = node().getConfigCalls, probes = node().probes;
+        const int polls = node().statusCalls, reads = node().configReads, probes = node().probes;
         m_backend->start();
         m_backend->stop();
         m_backend->saveConfig(QStringLiteral(R"({"cacheDir":"/elsewhere"})"));
@@ -65,7 +65,7 @@ private slots:
         QVERIFY(node().operations.isEmpty());
         QVERIFY(node().configured.isEmpty());
         QCOMPARE(node().statusCalls, polls);
-        QCOMPARE(node().getConfigCalls, reads);
+        QCOMPARE(node().configReads, reads);
         QCOMPARE(node().probes, probes);
     }
 };
