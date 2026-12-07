@@ -181,6 +181,56 @@ private slots:
         QCOMPARE(m_backend->configJson(), settings);
     }
 
+    // ...and so is one taken just before the save fails, before the event loop has come round.
+    void aDeliveryAcceptedJustBeforeARefusedSaveFails() {
+        startBackend();
+        QTRY_VERIFY(!m_backend->configJson().isEmpty());
+        const QString settings = m_backend->configJson();
+        m_modules->zebrad_module.holdConfigures = true;
+        m_modules->zebrad_module.refuseConfigures = 1;
+        m_backend->saveConfig(QStringLiteral(R"({"dataDir":"/refused"})"));
+        deliver("d-32", "zcash.node.configure", R"({"network":"mainnet"})");
+        m_modules->zebrad_module.answerConfigure();
+        QTRY_COMPARE(m_modules->responds.size(), 1);
+        QCOMPARE(m_modules->responds.first().error, QStringLiteral("failed"));
+        QCOMPARE(m_backend->network(), QStringLiteral("testnet"));
+        QCOMPARE(m_backend->lastError(), QStringLiteral("port 8232 is in use"));
+        QCOMPARE(m_backend->configJson(), settings);
+    }
+
+    // ...and one that waited through a save with no reply: the error stays.
+    void aDeliveryWaitingThroughASaveWithNoReplyFails() {
+        startBackend();
+        QTRY_VERIFY(!m_backend->configJson().isEmpty());
+        m_modules->zebrad_module.holdConfigures = true;
+        m_modules->zebrad_module.failConfigures = 1;
+        m_backend->saveConfig(QStringLiteral(R"({"dataDir":"/lost"})"));
+        deliver("d-33", "zcash.node.configure", R"({"network":"mainnet"})");
+        QTest::qWait(300);
+        m_modules->zebrad_module.answerConfigure();
+        QTRY_COMPARE(m_modules->responds.size(), 1);
+        QCOMPARE(m_modules->responds.first().error, QStringLiteral("failed"));
+        QCOMPARE(m_backend->network(), QStringLiteral("testnet"));
+        QCOMPARE(m_backend->lastError(), QStringLiteral("no reply in 20000 ms"));
+    }
+
+    // regtest, once the probe says it isn't offered, is a bad_request at once, save or not.
+    void anUnsupportedRegtestDeliveryDuringASaveIsABadRequest() {
+        startBackend();
+        QTRY_VERIFY(!m_backend->configJson().isEmpty());
+        QTRY_VERIFY(m_modules->zebrad_module.probes > 0);
+        QTest::qWait(100);  // the probe's answer: no regtest
+        m_modules->zebrad_module.holdConfigures = true;
+        m_modules->zebrad_module.refuseConfigures = 1;
+        m_backend->saveConfig(QStringLiteral(R"({"dataDir":"/refused"})"));
+        deliver("d-34", "zcash.node.configure", R"({"network":"regtest"})");
+        QTRY_COMPARE_WITH_TIMEOUT(m_modules->responds.size(), 1, 1000);
+        QCOMPARE(m_modules->responds.first().error, QStringLiteral("bad_request"));
+        m_modules->zebrad_module.answerConfigure();
+        QTest::qWait(100);
+        QCOMPARE(m_modules->responds.size(), 1);
+    }
+
     // ...and one whose save is still out at the end of the wait failed: it wasn't shown.
     void aDeliveryWhoseSaveOutlastsTheWaitFails() {
         startBackend();

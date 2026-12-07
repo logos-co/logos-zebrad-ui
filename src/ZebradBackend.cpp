@@ -189,10 +189,12 @@ void ZebradBackend::saveConfig(QString configJson) {
             setConfigJson(toJson(r.value.value.toMap()));
         }
         // A failed save leaves its error, and a refused one what was typed: a request waiting to
-        // switch away would clear them, so it is failed.
+        // switch away would clear them, so it is failed. One for a network never offered isn't
+        // switching anywhere, and regtest may be offered until the probe says.
         if (!error.isEmpty() && n == network()) {
             for (auto it = m_waiting.begin(); it != m_waiting.end();) {
-                const bool away = !it->network.isEmpty() && it->network != network()
+                const bool mayBeOffered = offered(it->network) || (it->network == kRegtest && !m_regtestProbed);
+                const bool away = mayBeOffered && it->network != network()
                                   && (!m_statusKnown || isStopped(state()));
                 if (!away) { ++it; continue; }
                 answer(it->dispatch, false, QStringLiteral("failed"), kIntentCallMs);
@@ -244,10 +246,13 @@ QString ZebradBackend::deliver(const QString& dispatch, const QString& intent,
     const QString network = QJsonDocument::fromJson(paramsJson.toUtf8()).object()
                                 .value(QStringLiteral("network")).toString();
     ++m_answering;  // until intents_module has replied to its answer
-    QMetaObject::invokeMethod(this, [this, dispatch, network] {
-        if (m_unloading) { answer(dispatch, false, QStringLiteral("failed"), kUnloadCallMs); return; }
-        m_waiting.append({dispatch, network});
-        configureWaiting();
+    // Waiting from now, so a save that fails before the event loop comes round sees it; the answer
+    // goes out from the event loop, not this call. One taken during the unload is answered failed.
+    const bool unloading = m_unloading;
+    if (!unloading) m_waiting.append({dispatch, network});
+    QMetaObject::invokeMethod(this, [this, dispatch, unloading] {
+        if (unloading) answer(dispatch, false, QStringLiteral("failed"), kUnloadCallMs);
+        else configureWaiting();
     }, Qt::QueuedConnection);
     return QStringLiteral("{\"ok\":true}");
 }
@@ -257,9 +262,16 @@ QString ZebradBackend::deliver(const QString& dispatch, const QString& intent,
 // module didn't. A delivery waits for what its network needs, and for a save in flight if it asks
 // for another network, at most kWaitMs, and is then answered as things stand. No status reply by
 // then is a module that isn't answering, as a failed call is.
+bool ZebradBackend::offered(const QString& network) const {
+    return QJsonDocument::fromJson(networksJson().toUtf8()).array().contains(network);
+}
+
 bool ZebradBackend::readyFor(const QString& network) const {
     const bool saveInTheWay = saving() && network != this->network();
-    if (network == kRegtest) return m_statusKnown && m_regtestProbed && !saveInTheWay;
+    if (network == kRegtest) {
+        if (m_regtestProbed && !offered(network)) return true;  // a bad_request, at once
+        return m_statusKnown && m_regtestProbed && !saveInTheWay;
+    }
     if (network == QLatin1String("mainnet") || network == QLatin1String("testnet"))
         return m_statusKnown && !saveInTheWay;
     return true;  // none asked for, or one never offered
