@@ -39,11 +39,12 @@ The app **provides** `zcash.node.configure` (handoff). A request may carry
 network it doesn't know is a `bad_request`. The Zcash wallet's "Manage local node…" sends it.
 Until a status call and the regtest probe have answered, the backend can't tell whether the node
 is stopped or whether the module offers regtest, so a request waits for both, 6 s at most, and is
-then answered as things stand. A request still waiting when the app unloads is answered `failed`,
-as is one that comes during the unload. The unload waits until `intents_module` has replied to
-the answer of every request the backend took, or the call has timed out. Once it is done, a
-request is refused: the host may tear the backend down before an answer could go out. Once the
-app unloads the backend starts nothing new.
+then answered as things stand. A status that hasn't replied by then counts as one that failed:
+the module isn't answering, which the view treats as a stopped node. A request still waiting
+when the app unloads is answered `failed`, as is one that comes during the unload. The unload
+waits until `intents_module` has replied to the answer of every request the backend took, or the
+call has timed out. Once it is done, a request is refused: the host may tear the backend down
+before an answer could go out. Once the app unloads the backend starts nothing new.
 
 Only the backend answers it, when `intents_module` delivers it (`ZebradBackend::deliver`). The
 view doesn't answer on Basecamp's QML path, so an app that asks from its view (`logos.request`)

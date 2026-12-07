@@ -223,6 +223,7 @@ QString ZebradBackend::deliver(const QString& dispatch, const QString& intent,
 // Whether the node is stopped is known from the first status that answers, and whether regtest is
 // one of the networks from the first regtest probe that answers; a failed call says only that the
 // module didn't. Deliveries wait for both, at most kWaitMs, and are then answered as things stand.
+// No status reply by then is a module that isn't answering, as a failed call is.
 void ZebradBackend::configureWaiting(bool waited) {
     if (m_waiting.isEmpty()) return;
     if ((!m_statusKnown || !m_regtestProbed) && !waited) {
@@ -230,6 +231,7 @@ void ZebradBackend::configureWaiting(bool waited) {
         return;
     }
     m_wait.stop();
+    if (state().isEmpty()) setState(QStringLiteral("unavailable"));
     const QList<Waiting> waiting = std::exchange(m_waiting, {});
     for (const Waiting& w : waiting) configure(w.dispatch, w.network);
 }

@@ -185,6 +185,22 @@ private slots:
         QCOMPARE(m_backend->network(), QStringLiteral("mainnet"));
     }
 
+    // ...and the same when no status replies at all by then: the module isn't answering. A
+    // status that comes later shows the node as it is.
+    void aDeliveryWithNoStatusReplyIsAnsweredAsUnavailable() {
+        m_modules->zebrad_module.holdStatus = true;
+        startBackend();
+        deliver("d-11", "zcash.node.configure", R"({"network":"mainnet"})");
+        QTRY_COMPARE_WITH_TIMEOUT(m_modules->responds.size(), 1, 10000);
+        QVERIFY(m_modules->responds.first().ok);
+        QCOMPARE(m_backend->state(), QStringLiteral("unavailable"));
+        QCOMPARE(m_backend->network(), QStringLiteral("mainnet"));
+        m_modules->zebrad_module.answerStatus({{QStringLiteral("state"), QStringLiteral("running")},
+                                               {QStringLiteral("network"), QStringLiteral("testnet")}});
+        QCOMPARE(m_backend->state(), QStringLiteral("running"));
+        QCOMPARE(m_backend->network(), QStringLiteral("testnet"));
+    }
+
     // A delivery still waiting when the app unloads is answered failed: the app went before it
     // could act. The unload is done once intents_module has replied to that answer.
     void aDeliveryWaitingAtUnloadIsAnsweredFailed() {
