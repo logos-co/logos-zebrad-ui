@@ -51,6 +51,22 @@ private slots:
         QCOMPARE(node().statusCalls, polls);
     }
 
+    // A save answered after the unload, with no reply, reads nothing again.
+    void aSaveOutstandingAtUnloadReadsNothing() {
+        startBackend();
+        QTRY_VERIFY(!m_backend->configJson().isEmpty());
+        node().holdConfigures = true;
+        node().failConfigures = 1;
+        m_backend->saveConfig(QStringLiteral(R"({"cacheDir":"/elsewhere"})"));
+        QVERIFY(m_backend->_logosCoreAboutToUnload_() == LogosShutdown::Synchronous);
+        const int reads = node().configReads, polls = node().statusCalls;
+        node().answerConfigure();
+        QVERIFY(!m_backend->saving());
+        QTest::qWait(2500);
+        QCOMPARE(node().configReads, reads);
+        QCOMPARE(node().statusCalls, polls);
+    }
+
     // After the unload the slots and the poll timer call nothing.
     void nothingStartsAfterTheUnload() {
         startBackend();

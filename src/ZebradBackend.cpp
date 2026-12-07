@@ -18,8 +18,8 @@ constexpr int kStartTimeoutMs = 30000;
 constexpr int kStopTimeoutMs = 40000;  // Zebra gives its tasks 20 s to wind down
 constexpr int kLogLines = 80;
 constexpr int kIntentCallMs = 10000;
-// How long a delivery waits for the node's first status, and the regtest probe, before it is
-// answered as things stand.
+// How long a delivery waits for the node's first status, the regtest probe and a save in flight
+// before it is answered as things stand.
 constexpr int kWaitMs = 3 * kPollMs;
 // An answer sent as the app unloads, which waits for it: kept short.
 constexpr int kUnloadCallMs = 2000;
@@ -188,6 +188,17 @@ void ZebradBackend::saveConfig(QString configJson) {
             setLastError({});
             setConfigJson(toJson(r.value.value.toMap()));
         }
+        // A failed save leaves its error, and a refused one what was typed: a request waiting to
+        // switch away would clear them, so it is failed.
+        if (!error.isEmpty() && n == network()) {
+            for (auto it = m_waiting.begin(); it != m_waiting.end();) {
+                const bool away = !it->network.isEmpty() && it->network != network()
+                                  && (!m_statusKnown || isStopped(state()));
+                if (!away) { ++it; continue; }
+                answer(it->dispatch, false, QStringLiteral("failed"), kIntentCallMs);
+                it = m_waiting.erase(it);
+            }
+        }
         configureWaiting();
     });
 }
@@ -243,17 +254,19 @@ QString ZebradBackend::deliver(const QString& dispatch, const QString& intent,
 
 // Whether the node is stopped is known from the first status that answers, and whether regtest is
 // one of the networks from the first regtest probe that answers; a failed call says only that the
-// module didn't. A delivery waits for what its network needs, and for a save in flight, at most
-// kWaitMs, and is then answered as things stand. No status reply by then is a module that isn't
-// answering, as a failed call is.
+// module didn't. A delivery waits for what its network needs, and for a save in flight if it asks
+// for another network, at most kWaitMs, and is then answered as things stand. No status reply by
+// then is a module that isn't answering, as a failed call is.
 bool ZebradBackend::readyFor(const QString& network) const {
-    if (network == kRegtest) return m_statusKnown && m_regtestProbed && !saving();
-    if (network == QLatin1String("mainnet") || network == QLatin1String("testnet")) return m_statusKnown && !saving();
+    const bool saveInTheWay = saving() && network != this->network();
+    if (network == kRegtest) return m_statusKnown && m_regtestProbed && !saveInTheWay;
+    if (network == QLatin1String("mainnet") || network == QLatin1String("testnet"))
+        return m_statusKnown && !saveInTheWay;
     return true;  // none asked for, or one never offered
 }
 
 void ZebradBackend::configureWaiting(bool waited) {
-    if (m_waiting.isEmpty()) return;
+    if (m_waiting.isEmpty()) { m_wait.stop(); return; }
     if (waited && state().isEmpty()) setState(QStringLiteral("unavailable"));
     QList<Waiting> ready;
     for (auto it = m_waiting.begin(); it != m_waiting.end();) {

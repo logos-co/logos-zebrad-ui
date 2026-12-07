@@ -174,7 +174,7 @@ private slots:
         QTRY_VERIFY(!m_backend->saving());
         QCOMPARE(m_backend->lastError(), QStringLiteral("port 8232 is in use"));
         QCOMPARE(m_backend->configJson(), settingsOf("testnet"));
-        QTest::qWait(100);
+        QTest::qWait(2500);  // a poll
         QCOMPARE(node().configReads, reads);
     }
 
@@ -207,7 +207,9 @@ private slots:
                          {QStringLiteral("network"), QStringLiteral("mainnet")}};
         QTRY_COMPARE_WITH_TIMEOUT(m_backend->network(), QStringLiteral("mainnet"), 5000);
         QTRY_COMPARE(m_backend->configJson(), settingsOf("mainnet"));
+        QVERIFY(m_backend->saving());
         node().answerConfigure();
+        QVERIFY(!m_backend->saving());
         QCOMPARE(m_backend->configJson(), settingsOf("mainnet"));
         QCOMPARE(m_backend->lastError(), QString());
     }
