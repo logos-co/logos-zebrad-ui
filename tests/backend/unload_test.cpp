@@ -67,6 +67,7 @@ private slots:
         QCOMPARE(node().statusCalls, polls);
         QCOMPARE(node().configReads, reads);
         QCOMPARE(node().probes, probes);
+        QCOMPARE(m_backend->network(), QStringLiteral("testnet"));
     }
 };
 

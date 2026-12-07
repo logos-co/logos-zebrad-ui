@@ -128,14 +128,28 @@ struct ZebradModule {
         if (holdConfigReads) heldConfigReads.append([cb, r] { cb(r); });
         else QMetaObject::invokeMethod(&events, [cb, r] { cb(r); }, Qt::QueuedConnection);
     }
-    // configure(network, settings) takes them and answers with them; the networks are kept here.
+    // configure(network, settings) takes them and answers with them, refusing the first
+    // refuseConfigures; the networks are kept here. While holdConfigures, the answers wait for
+    // answerConfigure(i), the i-th still held.
     QStringList configured;
+    int refuseConfigures = 0;
+    bool holdConfigures = false;
+    QList<std::function<void()>> heldConfigures;
+    void answerConfigure(int i = 0) {
+        if (i < heldConfigures.size()) heldConfigures.takeAt(i)();
+    }
     template <typename Cb, typename... A>
     void configureAsyncResult(const QString& network, const QVariantMap& settings, Cb cb, A&&...) {
         configured << network;
         logos::AsyncResult<LogosResult> r;
-        r.value = {true, settings, {}};
-        QMetaObject::invokeMethod(&events, [cb, r] { cb(r); }, Qt::QueuedConnection);
+        if (refuseConfigures > 0) {
+            --refuseConfigures;
+            r.value = {false, {}, QStringLiteral("port 8232 is in use")};
+        } else {
+            r.value = {true, settings, {}};
+        }
+        if (holdConfigures) heldConfigures.append([cb, r] { cb(r); });
+        else QMetaObject::invokeMethod(&events, [cb, r] { cb(r); }, Qt::QueuedConnection);
     }
     // start() and stop() are named in `operations`, in order, and wait for answerOperation(),
     // oldest first.

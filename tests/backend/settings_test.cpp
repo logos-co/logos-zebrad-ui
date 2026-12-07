@@ -3,7 +3,8 @@
 // settings form waits for the settings, the network picker and a regtest request for the probe.
 // One read and one probe are out at a time, and a read's reply from before a switch of network or
 // a save is dropped: the form reloads whenever the settings change, and would lose what the person
-// typed.
+// typed. Only the latest save to a network counts, while that network is shown, and a network
+// isn't read while a save to it is out.
 
 #include "ZebradBackend.h"
 #include "logos_sdk.h"
@@ -27,6 +28,7 @@ class SettingsTest : public QObject {
     ZebradModule& node() { return m_modules->zebrad_module; }
 
     void startBackend() {
+        if (!m_modules) m_modules = std::make_unique<LogosModules>();
         m_backend = std::make_unique<ZebradBackend>();
         m_backend->_logosCoreSetLogosModulesPtr_(m_modules.get());
         m_backend->_logosCoreSetContext_({}, {}, {});
@@ -139,6 +141,90 @@ private slots:
         QCOMPARE(node().configReads, 3);
         node().answerConfigRead();
         QCOMPARE(m_backend->configJson(), settingsOf("mainnet"));
+    }
+
+    // Saved, switched away and back while the save was out: the form waits for the save, which then
+    // fills it, rather than show what the save replaces and reload over new edits.
+    void aSaveAnsweredAfterASwitchAwayAndBackFillsTheForm() {
+        startBackend();
+        QTRY_COMPARE(m_backend->configJson(), settingsOf("testnet"));
+        node().holdConfigures = true;
+        m_backend->saveConfig(QStringLiteral(R"({"dataDir":"/saved"})"));
+        m_backend->selectNetwork(QStringLiteral("mainnet"));
+        QTRY_COMPARE(m_backend->configJson(), settingsOf("mainnet"));
+        m_backend->selectNetwork(QStringLiteral("testnet"));
+        const int reads = node().configReads;
+        QTest::qWait(2500);  // a poll
+        QCOMPARE(m_backend->configJson(), QString());
+        QCOMPARE(node().configReads, reads);
+        node().answerConfigure();
+        QCOMPARE(m_backend->configJson(), QStringLiteral(R"({"dataDir":"/saved"})"));
+        QCOMPARE(m_backend->lastError(), QString());
+        QTest::qWait(100);
+        QCOMPARE(node().configReads, reads);
+    }
+
+    // ...and one that fails shows why, and the form is then read.
+    void aFailedSaveAnsweredAfterASwitchAwayAndBackShowsWhy() {
+        startBackend();
+        QTRY_COMPARE(m_backend->configJson(), settingsOf("testnet"));
+        node().holdConfigures = true;
+        node().refuseConfigures = 1;
+        m_backend->saveConfig(QStringLiteral(R"({"dataDir":"/saved"})"));
+        m_backend->selectNetwork(QStringLiteral("mainnet"));
+        QTRY_COMPARE(m_backend->configJson(), settingsOf("mainnet"));
+        m_backend->selectNetwork(QStringLiteral("testnet"));
+        const int reads = node().configReads;
+        node().answerConfigure();
+        QCOMPARE(m_backend->lastError(), QStringLiteral("port 8232 is in use"));
+        QCOMPARE(node().configReads, reads + 1);
+        QTRY_COMPARE(m_backend->configJson(), settingsOf("testnet"));
+    }
+
+    // A save answered while another network is shown leaves that network's form and error alone,
+    // whether it failed or not.
+    void aSaveAnsweredOnAnotherNetworkLeavesItAlone() {
+        startBackend();
+        QTRY_COMPARE(m_backend->configJson(), settingsOf("testnet"));
+        node().holdConfigures = true;
+        node().refuseConfigures = 1;
+        m_backend->saveConfig(QStringLiteral(R"({"dataDir":"/refused"})"));
+        m_backend->selectNetwork(QStringLiteral("mainnet"));
+        QTRY_COMPARE(m_backend->configJson(), settingsOf("mainnet"));
+        node().answerConfigure();
+        QCOMPARE(m_backend->lastError(), QString());
+        QCOMPARE(m_backend->configJson(), settingsOf("mainnet"));
+
+        m_backend->selectNetwork(QStringLiteral("testnet"));
+        QTRY_COMPARE(m_backend->configJson(), settingsOf("testnet"));
+        m_backend->saveConfig(QStringLiteral(R"({"dataDir":"/saved"})"));
+        m_backend->selectNetwork(QStringLiteral("mainnet"));
+        QTRY_COMPARE(m_backend->configJson(), settingsOf("mainnet"));
+        node().answerConfigure();
+        QCOMPARE(m_backend->configJson(), settingsOf("mainnet"));
+    }
+
+    // Two saves out: the older one's reply, whenever it comes, neither replaces the form nor
+    // touches the error the newer one left.
+    void anOlderSavesReplyIsIgnored() {
+        startBackend();
+        QTRY_COMPARE(m_backend->configJson(), settingsOf("testnet"));
+        node().holdConfigures = true;
+        m_backend->saveConfig(QStringLiteral(R"({"dataDir":"/first"})"));
+        m_backend->saveConfig(QStringLiteral(R"({"dataDir":"/second"})"));
+        node().answerConfigure(1);
+        QCOMPARE(m_backend->configJson(), QStringLiteral(R"({"dataDir":"/second"})"));
+        node().answerConfigure(0);
+        QCOMPARE(m_backend->configJson(), QStringLiteral(R"({"dataDir":"/second"})"));
+
+        m_backend->saveConfig(QStringLiteral(R"({"dataDir":"/third"})"));
+        node().refuseConfigures = 1;
+        m_backend->saveConfig(QStringLiteral(R"({"dataDir":"/fourth"})"));
+        node().answerConfigure(1);
+        QCOMPARE(m_backend->lastError(), QStringLiteral("port 8232 is in use"));
+        node().answerConfigure(0);
+        QCOMPARE(m_backend->lastError(), QStringLiteral("port 8232 is in use"));
+        QCOMPARE(m_backend->configJson(), QStringLiteral(R"({"dataDir":"/second"})"));
     }
 };
 

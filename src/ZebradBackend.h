@@ -3,6 +3,7 @@
 #include "logos_module_context.h"
 #include "rep_ZebradBackend_source.h"
 
+#include <QHash>
 #include <QList>
 #include <QTimer>
 #include <QVariantMap>
@@ -35,13 +36,15 @@ private:
     void applyStatus(QVariantMap st);
     void probeRegtest();
     void configure(const QString& dispatch, const QString& network);
+    bool readyFor(const QString& network) const;
     void configureWaiting(bool waited = false);
     void answer(const QString& dispatch, bool ok, const QString& error, int timeoutMs);
     void answered();
 
     QTimer* m_poll = nullptr;
     bool m_stopping = false;
-    // Deliveries waiting for the first status and regtest probe that answer.
+    // Deliveries waiting for what their network needs: the first status that answers, and for
+    // regtest the probe too.
     struct Waiting { QString dispatch, network; };
     QList<Waiting> m_waiting;
     bool m_statusKnown = false;
@@ -52,6 +55,10 @@ private:
     // reply from an older one is dropped.
     bool m_configReading = false;
     quint64 m_configGen = 0;
+    // Saves by network. Only the latest one's reply counts, and a network isn't read while a save
+    // to it is out: the form waits for what the save wrote.
+    struct Saves { int out = 0; quint64 latest = 0; };
+    QHash<QString, Saves> m_saves;
     // Deliveries taken whose answer intents_module hasn't replied to, or whose call hasn't
     // failed, yet: the unload waits for them.
     int m_answering = 0;

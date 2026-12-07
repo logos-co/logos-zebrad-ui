@@ -18,12 +18,13 @@ constexpr int kStartTimeoutMs = 30000;
 constexpr int kStopTimeoutMs = 40000;  // Zebra gives its tasks 20 s to wind down
 constexpr int kLogLines = 80;
 constexpr int kIntentCallMs = 10000;
-// How long a delivery waits for the node's first status and the regtest probe before it is
+// How long a delivery waits for the node's first status, and the regtest probe, before it is
 // answered as things stand.
 constexpr int kWaitMs = 3 * kPollMs;
 // An answer sent as the app unloads, which waits for it: kept short.
 constexpr int kUnloadCallMs = 2000;
 const QString kConfigureIntent = QStringLiteral("zcash.node.configure");
+const QString kRegtest = QStringLiteral("regtest");
 
 bool isStopped(const QString& s) {
     return s == QLatin1String("stopped") || s == QLatin1String("failed") || s == QLatin1String("unavailable");
@@ -133,9 +134,10 @@ void ZebradBackend::probeRegtest() {
 }
 
 // One read at a time. A reply from before a switch of network or a save is dropped, and settings
-// still missing then are read again at once.
+// still missing then are read again at once. A network with a save out is read once the save is in.
 void ZebradBackend::loadConfig() {
     if (!isContextReady() || m_unloading || m_configReading) return;
+    if (m_saves.value(network()).out > 0) return;
     m_configReading = true;
     const quint64 gen = m_configGen;
     modules().zebrad_module.getConfigAsyncResult(network(), [this, gen](logos::AsyncResult<QVariantMap> r) {
@@ -149,7 +151,7 @@ void ZebradBackend::loadConfig() {
 }
 
 void ZebradBackend::selectNetwork(QString n) {
-    if (n == network()) return;
+    if (m_unloading || n == network()) return;
     setNetwork(n);
     setConfigJson({});  // the form waits for this network's settings rather than show the last one's
     ++m_configGen;
@@ -157,17 +159,35 @@ void ZebradBackend::selectNetwork(QString n) {
     loadConfig();
 }
 
+// Only the latest save to a network counts, and only while that network is shown: its reply
+// replaces the form, or shows why it failed. A network switched away from and back to while a
+// save was out isn't read until every save to it is in, so the form waits for what was written.
 void ZebradBackend::saveConfig(QString configJson) {
     if (!isContextReady() || m_unloading) return;
     const QString n = network();
     const QVariantMap cfg = integral(QJsonDocument::fromJson(configJson.toUtf8()).object().toVariantMap());
-    modules().zebrad_module.configureAsyncResult(n, cfg, [this, n](logos::AsyncResult<LogosResult> r) {
-        if (!r.ok()) { setLastError(describe(r.error)); return; }
-        if (!r.value.success) { setLastError(describe(r.value.error.toString())); return; }
-        setLastError({});
-        if (n != network()) return;
-        ++m_configGen;  // a read sent before this reply would bring back the settings it replaced
-        setConfigJson(toJson(r.value.value.toMap()));
+    ++m_configGen;  // a read sent before this save would bring back the settings it replaces
+    Saves& saves = m_saves[n];
+    ++saves.out;
+    const quint64 save = ++saves.latest;
+    modules().zebrad_module.configureAsyncResult(n, cfg, [this, n, save](logos::AsyncResult<LogosResult> r) {
+        Saves& saves = m_saves[n];
+        --saves.out;
+        const QString error = !r.ok()             ? describe(r.error)
+                            : !r.value.success    ? describe(r.value.error.toString())
+                                                  : QString();
+        if (save == saves.latest) {
+            if (n != network()) {
+                if (!error.isEmpty())
+                    qWarning().noquote() << "zebrad_ui: saving the" << n << "settings failed:" << error;
+            } else if (!error.isEmpty()) {
+                setLastError(error);
+            } else {
+                setLastError({});
+                setConfigJson(toJson(r.value.value.toMap()));
+            }
+        }
+        if (saves.out == 0 && n == network() && this->configJson().isEmpty()) loadConfig();
     });
 }
 
@@ -222,22 +242,34 @@ QString ZebradBackend::deliver(const QString& dispatch, const QString& intent,
 
 // Whether the node is stopped is known from the first status that answers, and whether regtest is
 // one of the networks from the first regtest probe that answers; a failed call says only that the
-// module didn't. Deliveries wait for both, at most kWaitMs, and are then answered as things stand.
-// No status reply by then is a module that isn't answering, as a failed call is.
+// module didn't. A delivery waits for what its network needs, at most kWaitMs, and is then answered
+// as things stand. No status reply by then is a module that isn't answering, as a failed call is.
+bool ZebradBackend::readyFor(const QString& network) const {
+    if (network == kRegtest) return m_statusKnown && m_regtestProbed;
+    if (network == QLatin1String("mainnet") || network == QLatin1String("testnet")) return m_statusKnown;
+    return true;  // none asked for, or one never offered
+}
+
 void ZebradBackend::configureWaiting(bool waited) {
     if (m_waiting.isEmpty()) return;
-    if ((!m_statusKnown || !m_regtestProbed) && !waited) {
-        if (!m_wait.isActive()) m_wait.start();
-        return;
+    if (waited && state().isEmpty()) setState(QStringLiteral("unavailable"));
+    QList<Waiting> ready;
+    for (auto it = m_waiting.begin(); it != m_waiting.end();) {
+        if (waited || readyFor(it->network)) { ready.append(*it); it = m_waiting.erase(it); }
+        else ++it;
     }
-    m_wait.stop();
-    if (state().isEmpty()) setState(QStringLiteral("unavailable"));
-    const QList<Waiting> waiting = std::exchange(m_waiting, {});
-    for (const Waiting& w : waiting) configure(w.dispatch, w.network);
+    if (m_waiting.isEmpty()) m_wait.stop();
+    else if (!m_wait.isActive()) m_wait.start();
+    for (const Waiting& w : ready) configure(w.dispatch, w.network);
 }
 
 // The network asked for is shown if the node is stopped, as the network picker is.
 void ZebradBackend::configure(const QString& dispatch, const QString& network) {
+    // Not known to be offered, nor not to be: the probe hasn't answered.
+    if (network == kRegtest && !m_regtestProbed) {
+        answer(dispatch, false, QStringLiteral("failed"), kIntentCallMs);
+        return;
+    }
     const QJsonArray networks = QJsonDocument::fromJson(networksJson().toUtf8()).array();
     const bool known = network.isEmpty() || networks.contains(network);
     if (known && !network.isEmpty() && isStopped(state())) selectNetwork(network);

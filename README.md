@@ -30,21 +30,27 @@ arrives: the event marks state changes, while height and peers move between them
 are read on the first poll, and again on each one until a read succeeds: the form waits for them.
 So is the probe that asks `zebrad_module` whether it offers regtest, which the network picker
 waits for. One read and one probe are out at a time, and a read's reply from before a switch of
-network or a save is dropped, so a slow read can't reset the form.
+network or a save is dropped, so a slow read can't reset the form. Only the latest save to a
+network counts, and only while that network is shown: its reply fills the form, or shows why it
+failed. A network isn't read while a save to it is out, so after switching away and back the form
+waits for what the save wrote.
 
 ## Intents
 
 The app **provides** `zcash.node.configure` (handoff). A request may carry
-`{"network": "mainnet"}`; if the node is stopped the view switches to that network. A
-network it doesn't know is a `bad_request`. The Zcash wallet's "Manage local node…" sends it.
-Until a status call and the regtest probe have answered, the backend can't tell whether the node
-is stopped or whether the module offers regtest, so a request waits for both, 6 s at most, and is
-then answered as things stand. A status that hasn't replied by then counts as one that failed:
-the module isn't answering, which the view treats as a stopped node. A request still waiting
-when the app unloads is answered `failed`, as is one that comes during the unload. The unload
-waits until `intents_module` has replied to the answer of every request the backend took, or the
-call has timed out. Once it is done, a request is refused: the host may tear the backend down
-before an answer could go out. Once the app unloads the backend starts nothing new.
+`{"network": "mainnet"}`; if the node is stopped the view switches to that network. A network the
+module doesn't offer is a `bad_request`. The Zcash wallet's "Open Zcash Zebra Node…" sends it.
+Until a status call has answered, the backend can't tell whether the node is stopped, so a
+request for mainnet or testnet waits for one, 6 s at most, and is then answered as things stand;
+one for regtest also waits for the probe that asks whether the module offers it. A request for
+no network, or for one that is never offered, is answered at once. A status that hasn't replied
+by then counts as one that failed: the module isn't answering, which the view treats as a stopped
+node. A regtest request whose probe hasn't answered by then is `failed`, not a `bad_request`:
+regtest may yet turn out to be offered. A request still waiting when the app unloads is answered
+`failed`, as is one that comes during the unload. The unload waits until `intents_module` has
+replied to the answer of every request the backend took, or the call has timed out. Once it is
+done, a request is refused: the host may tear the backend down before an answer could go out.
+Once the app unloads the backend starts nothing new.
 
 Only the backend answers it, when `intents_module` delivers it (`ZebradBackend::deliver`). The
 view doesn't answer on Basecamp's QML path, so an app that asks from its view (`logos.request`)

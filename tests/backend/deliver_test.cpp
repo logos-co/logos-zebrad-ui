@@ -1,8 +1,9 @@
 // zcash.node.configure through ZebradBackend::deliver(), as intents_module delivers it, with
 // fakes of the generated SDK (fakes/): the answer goes back once, and one intents_module doesn't
-// take is logged, never sent again. One that comes before the first status or regtest probe that
-// answers waits for them, a little while at most; one still waiting when the app unloads is
-// answered failed. The unload waits until intents_module has replied to the answer of every
+// take is logged, never sent again. One for mainnet or testnet that comes before the first status
+// that answers waits for it, a little while at most, and one for regtest for the regtest probe too;
+// one for no network or one never offered is answered at once. One still waiting when the app
+// unloads is answered failed. The unload waits until intents_module has replied to the answer of every
 // delivery deliver() took; once it is done, a delivery is refused.
 
 #include "ZebradBackend.h"
@@ -87,6 +88,48 @@ private slots:
         QTRY_COMPARE(m_modules->responds.size(), 1);
         QVERIFY(!m_modules->responds.first().ok);
         QCOMPARE(m_modules->responds.first().error, QStringLiteral("bad_request"));
+    }
+
+    // A network never offered, or none, needs nothing from the module: answered at once.
+    void anUnknownNetworkOrNoneIsAnsweredAtOnce() {
+        m_modules->zebrad_module.holdStatus = true;
+        m_modules->zebrad_module.holdProbes = true;
+        startBackend();
+        deliver("d-23", "zcash.node.configure", R"({"network":"moonnet"})");
+        deliver("d-24", "zcash.node.configure", "{}");
+        QTRY_COMPARE_WITH_TIMEOUT(m_modules->responds.size(), 2, 1000);
+        QCOMPARE(m_modules->responds.at(0).error, QStringLiteral("bad_request"));
+        QVERIFY(m_modules->responds.at(1).ok);
+    }
+
+    // mainnet and testnet are always offered: a slow regtest probe doesn't hold them up.
+    void aMainnetDeliveryDoesNotWaitForTheProbe() {
+        m_modules->zebrad_module.holdProbes = true;
+        startBackend();
+        QTRY_COMPARE(m_backend->state(), QStringLiteral("stopped"));
+        deliver("d-25", "zcash.node.configure", R"({"network":"mainnet"})");
+        QTRY_COMPARE_WITH_TIMEOUT(m_modules->responds.size(), 1, 1000);
+        QVERIFY(m_modules->responds.first().ok);
+        QCOMPARE(m_backend->network(), QStringLiteral("mainnet"));
+    }
+
+    // A probe not answered by the end of the wait says neither that regtest is offered nor that it
+    // isn't: the request failed, not a bad_request, and one once the probe is in goes through.
+    void aRegtestDeliveryWhoseProbeHasNotAnsweredFails() {
+        m_modules->zebrad_module.regtest = true;
+        m_modules->zebrad_module.holdProbes = true;
+        startBackend();
+        deliver("d-26", "zcash.node.configure", R"({"network":"regtest"})");
+        QTRY_COMPARE_WITH_TIMEOUT(m_modules->responds.size(), 1, 10000);
+        QVERIFY(!m_modules->responds.first().ok);
+        QCOMPARE(m_modules->responds.first().error, QStringLiteral("failed"));
+        QCOMPARE(m_backend->network(), QStringLiteral("testnet"));
+        m_modules->zebrad_module.answerProbe();
+        QCOMPARE(m_backend->networksJson(), QStringLiteral(R"(["mainnet","testnet","regtest"])"));
+        deliver("d-27", "zcash.node.configure", R"({"network":"regtest"})");
+        QTRY_COMPARE(m_modules->responds.size(), 2);
+        QVERIFY(m_modules->responds.at(1).ok);
+        QCOMPARE(m_backend->network(), QStringLiteral("regtest"));
     }
 
     void anotherIntentIsRefusedAndNotAnswered() {
